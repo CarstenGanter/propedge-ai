@@ -1,5 +1,5 @@
 import type { Direction } from "@/types";
-import { consensusSideProb, pricedAt, type ConsensusModel } from "./marketConsensus";
+import { consensusSideProb, pricedAt, readAtLine, type ConsensusModel, type LineReadSource } from "./marketConsensus";
 import { PRIZEPICKS_LEG_BAR, STANDARD_PICK_PAYOUT } from "./pickemMath";
 import type { LineSource } from "@/lib/marketSnapshot";
 
@@ -78,6 +78,12 @@ export interface VenueRead {
   flag: LineFlag;
   /** False when the venue line is beyond what the books posted: probAtVenue is then an extrapolation. */
   priced: boolean;
+  /** Whether this line's own evidence can call an edge (readAtLine): exact-line reads stand on their own books. */
+  reliable: boolean;
+  /** EXACT_LINE: books posted this line; CURVE: translated from the lines they did post. */
+  source: LineReadSource;
+  /** Pricing groups that posted exactly this line (0 for a curve read). */
+  exactLineGroups: number;
 }
 
 export function readVenueLine(m: ConsensusModel, venueLine: number, dir: Direction): VenueRead {
@@ -85,7 +91,11 @@ export function readVenueLine(m: ConsensusModel, venueLine: number, dir: Directi
   const probAtReference = consensusSideProb(m, m.referenceLine, dir);
   const diff = probAtVenue - probAtReference;
   const priced = pricedAt(m, venueLine);
+  const lineRead = readAtLine(m, venueLine);
   return {
+    reliable: lineRead.reliable,
+    source: lineRead.source,
+    exactLineGroups: lineRead.exactLineGroups,
     line: venueLine,
     lineGap: venueLine - m.referenceLine,
     probAtVenue,

@@ -36,7 +36,11 @@ export type QuoteStatus =
   | "juice"
   | "line-outlier"
   | "mean-outlier"
-  | "duplicate";
+  | "duplicate"
+  /** Older than MAX_QUOTE_AGE_MS at the decision time. */
+  | "stale"
+  /** Quoted after the decision time: using it would be lookahead. */
+  | "after-decision";
 
 export interface BookQuote extends RawQuote {
   status: QuoteStatus;
@@ -74,9 +78,25 @@ export interface ConsensusModel {
    * this is the price; the fitted curve only fills in the lines between.
    * Absent on older stored models.
    */
-  postedOver?: { line: number; pOver: number }[];
+  postedOver?: PostedLine[];
   /** Largest gap, in probability, between the curve and a used book's own price at its own line. */
   bookDisagreement?: number;
+  /** Age of the oldest quote behind the consensus at the decision time; null when no decision time or no quote times. */
+  maxQuoteAgeMinutes?: number | null;
+}
+
+/** One line the books posted, with its own evidence — never borrowed from other lines. */
+export interface PostedLine {
+  line: number;
+  /** The posting books' de-vigged P(over), weighted as the consensus weights them (after monotone smoothing). */
+  pOver: number;
+  /** Independent pricing groups that posted exactly this line. Absent on older stored models. */
+  groups?: number;
+  books?: number;
+  /** Highest minus lowest P(over) among those books (0 for one book). */
+  spread?: number;
+  /** True when pOver was pooled with a neighbouring line because the books' prices ran the wrong way. */
+  monotoneAdjusted?: boolean;
 }
 
 /**
@@ -142,6 +162,14 @@ export const BOOK_DISAGREEMENT_LIMIT = 0.1;
  * toward the consensus, and is flagged stale.
  */
 export const STALE_QUOTE_MS = 6 * 3_600_000;
+
+/**
+ * The oldest a quote may be at the moment a decision is made and still count.
+ * Reuses STALE_QUOTE_MS rather than a new number; not fitted to anything. A
+ * consensus built with a decision time (asOf) drops older quotes outright, so
+ * a morning price cannot decide an evening bet.
+ */
+export const MAX_QUOTE_AGE_MS = STALE_QUOTE_MS;
 
 /** A side priced beyond ~-300 is almost always an alternate or stale line. */
 export const JUICE_LIMIT = 0.75;
@@ -240,10 +268,23 @@ export function selectMainLines(quotes: RawQuote[]): BookQuote[] {
 export function buildConsensus(
   propType: string,
   raw: RawQuote[],
-  opts: { spread?: ConsensusSpread } = {},
+  opts: {
+    spread?: ConsensusSpread;
+    /** The decision time. Quotes after it are lookahead; quotes older than MAX_QUOTE_AGE_MS before it are stale. */
+    asOf?: Date | number;
+  } = {},
 ): { model: ConsensusModel | null; quotes: BookQuote[] } {
   const quotes = selectMainLines(raw);
   const live = () => quotes.filter((q) => q.status === "used");
+  const asOf = opts.asOf == null ? null : typeof opts.asOf === "number" ? opts.asOf : opts.asOf.getTime();
+  if (asOf != null) {
+    for (const q of live()) {
+      if (!q.lastUpdate) continue;
+      const age = asOf - Date.parse(q.lastUpdate);
+      if (age < 0) q.status = "after-decision";
+      else if (age > MAX_QUOTE_AGE_MS) q.status = "stale";
+    }
+  }
 
   for (const q of live()) {
     if (americanToProb(q.over!) > JUICE_LIMIT || americanToProb(q.under!) > JUICE_LIMIT) q.status = "juice";
@@ -307,14 +348,10 @@ export function buildConsensus(
     : used.reduce((a, q) => a + q.impliedMean!, 0) / used.length;
   const referenceLine = weightedMedian(used.map((q) => ({ value: q.line, weight: q.weight || 1 })));
   const groups = new Set(used.map((q) => profileFor(q.book).group)).size;
-  // The books' own price at each line they posted, weighted as above.
-  const byLine = new Map<number, { w: number; s: number }>();
-  for (const q of used) {
-    const w = q.weight > 0 ? q.weight : 1;
-    const e = byLine.get(q.line) ?? { w: 0, s: 0 };
-    byLine.set(q.line, { w: e.w + w, s: e.s + w * q.pOver! });
-  }
-  const postedOver = [...byLine.entries()].sort((a, b) => a[0] - b[0]).map(([line, e]) => ({ line, pOver: e.s / e.w }));
+  const postedOver = postedLines(used);
+  const dated = used.filter((q) => q.lastUpdate);
+  const maxQuoteAgeMinutes =
+    asOf != null && dated.length > 0 ? Math.max(...dated.map((q) => (asOf - Date.parse(q.lastUpdate!)) / 60_000)) : null;
   const model: ConsensusModel = {
     propType,
     mean,
@@ -325,6 +362,7 @@ export function buildConsensus(
     pOverAtReference: postedOver.find((x) => x.line === referenceLine)?.pOver ?? probOver(spec, mean, referenceLine),
     groups,
     reliable: groups >= RELIABLE_MIN_GROUPS,
+    maxQuoteAgeMinutes,
     minLine: Math.min(...used.map((q) => q.line)),
     maxLine: Math.max(...used.map((q) => q.line)),
     ...(opts.spread
@@ -391,12 +429,130 @@ export const LINE_SHIFT_TRUST: Record<string, number> = {
 };
 
 /**
+ * The books' own price at each line they posted (pure). Each line carries its
+ * own evidence: how many pricing groups posted it and how far apart their
+ * prices were. P(over) must not rise as the line rises; where posted prices do
+ * (books disagreeing about where the line is), neighbouring lines are pooled,
+ * weighted, until they don't (pool-adjacent-violators) and marked adjusted.
+ */
+export function postedLines(used: BookQuote[]): PostedLine[] {
+  const byLine = new Map<number, { w: number; s: number; groups: Set<string>; books: number; ps: number[] }>();
+  for (const q of used) {
+    const w = q.weight > 0 ? q.weight : 1;
+    const e = byLine.get(q.line) ?? { w: 0, s: 0, groups: new Set<string>(), books: 0, ps: [] };
+    e.w += w;
+    e.s += w * q.pOver!;
+    e.groups.add(profileFor(q.book).group);
+    e.books += 1;
+    e.ps.push(q.pOver!);
+    byLine.set(q.line, e);
+  }
+  const rows = [...byLine.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([line, e]) => ({ line, w: e.w, p: e.s / e.w, groups: e.groups.size, books: e.books, spread: Math.max(...e.ps) - Math.min(...e.ps) }));
+  // Pool adjacent violators: blocks of lines whose weighted mean is non-increasing.
+  const blocks: { start: number; end: number; w: number; p: number }[] = [];
+  rows.forEach((r, i) => {
+    blocks.push({ start: i, end: i, w: r.w, p: r.p });
+    while (blocks.length > 1 && blocks[blocks.length - 2].p < blocks[blocks.length - 1].p) {
+      const b = blocks.pop()!;
+      const a = blocks.pop()!;
+      blocks.push({ start: a.start, end: b.end, w: a.w + b.w, p: (a.w * a.p + b.w * b.p) / (a.w + b.w) });
+    }
+  });
+  const out: PostedLine[] = [];
+  for (const b of blocks) {
+    for (let i = b.start; i <= b.end; i++) {
+      const r = rows[i];
+      out.push({
+        line: r.line,
+        pOver: b.p,
+        groups: r.groups,
+        books: r.books,
+        spread: r.spread,
+        ...(b.end > b.start ? { monotoneAdjusted: true } : {}),
+      });
+    }
+  }
+  return out;
+}
+
+export type LineReadSource = "EXACT_LINE" | "CURVE";
+
+/** The consensus read at one line, with the evidence for that line alone. */
+export interface LineRead {
+  line: number;
+  pOver: number;
+  /** EXACT_LINE: books posted this line, their own price. CURVE: translated from other lines. */
+  source: LineReadSource;
+  /** Independent pricing groups that posted exactly this line (0 for a curve read). */
+  exactLineGroups: number;
+  /** Spread of those books' prices at this line; null for a curve read. */
+  exactLineSpread: number | null;
+  /** Within the range the books posted (a curve read past it is extrapolation). */
+  priced: boolean;
+  /**
+   * Whether this read can call an edge. An exact-line read stands on the
+   * books at that line only — RELIABLE_MIN_GROUPS groups that agree within
+   * BOOK_DISAGREEMENT_LIMIT — and never inherits the whole market's label
+   * (2026-11-29: one book at Restrepo's 4.5 was priced as if three were). A
+   * curve read needs the whole consensus reliable and the line priced.
+   */
+  reliable: boolean;
+  maxQuoteAgeMinutes: number | null;
+}
+
+/** The consensus at `line`: the books' own price where they posted it, else the curve held between its posted neighbours. */
+export function readAtLine(m: ConsensusModel, line: number): LineRead {
+  const posted = m.postedOver?.find((x) => x.line === line);
+  const age = m.maxQuoteAgeMinutes ?? null;
+  if (posted) {
+    const groups = posted.groups ?? 0;
+    const spread = posted.spread ?? null;
+    return {
+      line,
+      pOver: posted.pOver,
+      source: "EXACT_LINE",
+      exactLineGroups: groups,
+      exactLineSpread: spread,
+      priced: true,
+      reliable: groups >= RELIABLE_MIN_GROUPS && spread != null && spread <= BOOK_DISAGREEMENT_LIMIT,
+      maxQuoteAgeMinutes: age,
+    };
+  }
+  const priced = pricedAt(m, line);
+  return {
+    line,
+    pOver: monotoneCurve(m, line),
+    source: "CURVE",
+    exactLineGroups: 0,
+    exactLineSpread: null,
+    priced,
+    reliable: m.reliable && priced,
+    maxQuoteAgeMinutes: age,
+  };
+}
+
+/**
  * The consensus P(outcome > line), at any line: the books' own price where a
  * sportsbook posted that line, the fitted curve between posted lines.
  */
 export function consensusProbOver(m: ConsensusModel, line: number): number {
-  const posted = m.postedOver?.find((x) => x.line === line);
-  return posted ? posted.pOver : curveProbOver(m, line);
+  return readAtLine(m, line).pOver;
+}
+
+/**
+ * The curve, held between the posted prices either side of `line`, so that
+ * P(over) never rises with the line across a mix of posted and curve reads.
+ */
+function monotoneCurve(m: ConsensusModel, line: number): number {
+  let p = curveProbOver(m, line);
+  const posted = m.postedOver ?? [];
+  const below = posted.filter((x) => x.line < line).at(-1);
+  const above = posted.find((x) => x.line > line);
+  if (below) p = Math.min(p, below.pOver);
+  if (above) p = Math.max(p, above.pOver);
+  return p;
 }
 
 /** The fitted curve's P(outcome > line), damped by LINE_SHIFT_TRUST away from the reference line. */

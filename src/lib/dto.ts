@@ -21,6 +21,7 @@ import type {
 } from "@/types";
 import type { PickRecord } from "@/lib/analytics";
 import { consensusOf, parseSnapshot, type LineSource } from "@/lib/marketSnapshot";
+import { readAtLine } from "@/lib/analysis/marketConsensus";
 import { bestPrizePicksSide, prizePicksValue, readVenueLine, type LineFlag } from "@/lib/analysis/venues";
 import { marketFeatures, type MarketFeatures } from "@/lib/analysis/marketFeatures";
 import { legDisplay } from "@/lib/legContract";
@@ -145,13 +146,20 @@ function parseMarket(json: string | null): { marketLine: number | null; projecti
 export function serializeProp(p: PlayerProp): SerializedProp {
   const market = parseMarket(p.marketDataJson);
   const snap = parseSnapshot(p.marketDataJson);
-  const consensus = consensusOf(snap);
+  // A pending prop is judged as of now (or kickoff, if that has passed): quotes
+  // older than MAX_QUOTE_AGE_MS no longer price it. Settled props keep the read
+  // they were judged on.
+  const consensus = consensusOf(
+    snap,
+    p.status === "pending" ? { asOf: Math.min(Date.now(), p.gameStartTime?.getTime() ?? Date.now()) } : {},
+  );
   const ud = consensus && p.underdogLine != null ? readVenueLine(consensus, p.underdogLine, p.direction as Direction) : null;
   const ppLine = snap?.venues?.prizepicks;
   const pp = consensus && ppLine != null ? bestPrizePicksSide(consensus, ppLine) : null;
   return {
     underdogLineSource: snap?.underdogLineSource ?? (p.underdogLine != null ? "manual" : null),
-    marketReliable: consensus ? consensus.reliable : null,
+    // At the line actually played, on that line's own evidence.
+    marketReliable: ud ? ud.reliable : consensus ? readAtLine(consensus, p.line).reliable : null,
     underdogRead: ud ? { flag: ud.flag, lineGap: ud.lineGap, probAtLine: ud.probAtVenue, priced: ud.priced } : null,
     prizePicks: pp && ppLine != null && consensus
       ? {

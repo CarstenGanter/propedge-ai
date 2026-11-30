@@ -1,5 +1,6 @@
 import {
   buildConsensus,
+  MAX_QUOTE_AGE_MS,
   type ConsensusModel,
   type QuoteStatus,
   type RawQuote,
@@ -76,11 +77,25 @@ export function parseSnapshot(json: string | null | undefined): MarketSnapshot |
  * The consensus for a stored snapshot, recomputed from its quotes with the
  * current method so later fixes reach earlier rows. Version-1 rows have none.
  */
-export function consensusOf(snap: MarketSnapshot | null): ConsensusModel | null {
+/**
+ * The consensus from a stored snapshot, rebuilt from its quotes. With a
+ * decision time (asOf) quotes older than MAX_QUOTE_AGE_MS at that time, or
+ * newer than it, are dropped — and if none survive there is no consensus (the
+ * stored one is never used as a fallback, since it would bring the stale
+ * quotes back). A quote with no time of its own takes the snapshot's fetch time.
+ */
+export function consensusOf(snap: MarketSnapshot | null, opts: { asOf?: Date | number } = {}): ConsensusModel | null {
   if (!snap?.consensus) return null;
-  if (!snap.quotes?.length) return snap.consensus;
-  const raw: RawQuote[] = snap.quotes.map((q) => ({ book: q.book, line: q.line, over: q.over, under: q.under, lastUpdate: q.lastUpdate }));
-  return buildConsensus(snap.consensus.propType, raw).model ?? snap.consensus;
+  if (!snap.quotes?.length) {
+    if (opts.asOf == null) return snap.consensus;
+    // No quotes to age individually: judge the whole snapshot by its fetch time.
+    const at = typeof opts.asOf === "number" ? opts.asOf : opts.asOf.getTime();
+    const fetched = snap.fetchedAt ? Date.parse(snap.fetchedAt) : null;
+    return fetched != null && at - fetched >= 0 && at - fetched <= MAX_QUOTE_AGE_MS ? snap.consensus : null;
+  }
+  const raw: RawQuote[] = snap.quotes.map((q) => ({ book: q.book, line: q.line, over: q.over, under: q.under, lastUpdate: q.lastUpdate ?? snap.fetchedAt }));
+  const model = buildConsensus(snap.consensus.propType, raw, { asOf: opts.asOf }).model;
+  return opts.asOf != null ? model : (model ?? snap.consensus);
 }
 
 /** A copy of the stored JSON with fields replaced, preserving everything else. */

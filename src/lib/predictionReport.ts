@@ -6,7 +6,7 @@ import { consensusOf, parseSnapshot } from "@/lib/marketSnapshot";
 import { exactLineProbOver } from "@/lib/analysis/exactLine";
 import { readVenueLine } from "@/lib/analysis/venues";
 import { consensusAsOf } from "@/lib/analysis/quoteHistory";
-import { consensusSideProb } from "@/lib/analysis/marketConsensus";
+import { consensusSideProb, readAtLine } from "@/lib/analysis/marketConsensus";
 import { playedLine } from "@/lib/settlement";
 import { pickByName } from "@/lib/utils/playerName";
 import { teamsMatch } from "@/lib/utils/teamName";
@@ -53,7 +53,8 @@ export async function loadBoardPicks(opts: { graded?: boolean } = {}): Promise<B
     const read = consensus && pp.underdogLine != null ? readVenueLine(consensus, pp.underdogLine, dir) : null;
     // The books' number the board shows (serializePick's marketProb).
     const books = k.marketProb ?? (pp.underdogLine == null || pp.underdogLine === pp.line ? k.entryProb : null);
-    const reliable = consensus ? consensus.reliable : null;
+    // The played line's own evidence, never the whole market's label.
+    const reliable = consensus ? readAtLine(consensus, playedLine(pp.line, pp.underdogLine)).reliable : null;
     const priced = read ? read.priced : null;
     const verdict = boardVerdict({ books, payout: pp.underdogPickMultiplier, reliable, priced });
     if (verdict === "unpriced") {
@@ -178,7 +179,7 @@ export async function loadSkillItems(filter: {
     if (filter.exactLine) {
       const snap = parseSnapshot((p as { marketDataJson?: string | null }).marketDataJson ?? null);
       const sameQuotes = !r.quotedAt || !snap?.fetchedAt || Math.abs(Date.parse(snap.fetchedAt) - r.quotedAt.getTime()) < 1000;
-      const exact = sameQuotes && snap?.quotes?.length ? exactLineProbOver(snap.quotes, r.line) : null;
+      const exact = sameQuotes && snap?.quotes?.length ? exactLineProbOver(snap.consensus?.propType ?? p.propType, snap.quotes, r.line) : null;
       if (exact == null) continue;
       pMarket = exact;
     }
