@@ -53,3 +53,5 @@ next-env.d.ts
 
 # Claude Code: personal command approvals, never committed
 /.claude/settings.local.json
+/prisma/dev.db.backup-audit-*
+/prisma/audit-work*.db

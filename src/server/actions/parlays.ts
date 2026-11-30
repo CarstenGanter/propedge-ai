@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db/client";
 import { settleParlay } from "@/lib/settlement";
 import { parlayPayout } from "@/lib/analysis/parlayCorrelation";
 import { todaySlate } from "@/lib/utils/dates";
+import { syncPickTakenFlags } from "@/lib/takenFlags";
 import type { SettlementStatus } from "@/types";
 
 function revalidateAll() {
@@ -81,6 +82,9 @@ export async function createParlay(input: {
     });
   }
 
+  // A real slip marks its legs as taken; a simulated one leaves them alone.
+  await syncPickTakenFlags(prisma, input.pickIds);
+
   revalidateAll();
   return { ok: true, id: parlay.id };
 }
@@ -99,8 +103,11 @@ export async function voidParlay(id: string): Promise<{ ok: boolean }> {
 }
 
 export async function deleteParlayAction(id: string): Promise<{ ok: boolean }> {
+  const legs = await prisma.parlayLeg.findMany({ where: { parlayId: id }, select: { pickId: true } });
   await prisma.bankrollEntry.deleteMany({ where: { parlayId: id } });
   await prisma.parlay.delete({ where: { id } });
+  // Picks another real entry still holds stay taken.
+  await syncPickTakenFlags(prisma, legs.map((l) => l.pickId));
   revalidateAll();
   return { ok: true };
 }

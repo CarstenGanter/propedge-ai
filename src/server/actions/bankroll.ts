@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db/client";
 import { saveSettings } from "@/lib/settings";
 import { settleSingle } from "@/lib/settlement";
 import { todaySlate } from "@/lib/utils/dates";
+import { syncPickTakenFlags } from "@/lib/takenFlags";
 import type { SettlementStatus } from "@/types";
 
 function revalidateAll() {
@@ -24,19 +25,19 @@ export async function setPickTaken(input: {
   const pick = await prisma.pick.findUnique({ where: { id: input.pickId } });
   if (!pick) return { ok: false, taken: false };
 
-  await prisma.pick.update({
-    where: { id: input.pickId },
-    data: { placedReal: input.taken },
-  });
   await setPickBet({
     pickId: input.pickId,
     mode: input.taken ? "single" : "none",
     stake: input.stake,
     placedReal: input.taken,
   });
+  // The flag follows the entries: un-marking the single leaves a pick taken
+  // while a real slip still holds it.
+  await syncPickTakenFlags(prisma, [input.pickId]);
+  const after = await prisma.pick.findUnique({ where: { id: input.pickId }, select: { placedReal: true } });
 
   revalidateAll();
-  return { ok: true, taken: input.taken };
+  return { ok: true, taken: after?.placedReal ?? input.taken };
 }
 
 /** Mark a pick as bet as a single (creates/updates its bankroll entry) or not bet. */
@@ -58,6 +59,7 @@ export async function setPickBet(input: {
   });
 
   if (input.mode === "none") {
+    await syncPickTakenFlags(prisma, [input.pickId]);
     revalidateAll();
     return { ok: true };
   }
@@ -79,28 +81,10 @@ export async function setPickBet(input: {
       isDemo: pick.isDemo,
     },
   });
+  await syncPickTakenFlags(prisma, [input.pickId]);
 
   revalidateAll();
   return { ok: true };
-}
-
-/**
- * Flag picks as ones you took, without creating per-pick bankroll entries.
- * Used when the legs belong to a slip: the parlay already carries the stake, so
- * adding single entries too would double-count it, but the picks still need the
- * flag for the analytics "picks I took" scope.
- */
-export async function setPicksTakenFlag(
-  pickIds: string[],
-  taken: boolean,
-): Promise<{ ok: boolean; updated: number }> {
-  if (pickIds.length === 0) return { ok: true, updated: 0 };
-  const r = await prisma.pick.updateMany({
-    where: { id: { in: pickIds } },
-    data: { placedReal: taken },
-  });
-  revalidateAll();
-  return { ok: true, updated: r.count };
 }
 
 export async function addManualAdjustment(input: {

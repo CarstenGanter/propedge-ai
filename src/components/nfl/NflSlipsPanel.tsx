@@ -17,7 +17,6 @@ import {
 import { parlayPayout } from "@/lib/analysis/parlayCorrelation";
 import { quarterKelly, slipEconomics, STANDARD_PICK_PAYOUT } from "@/lib/analysis/pickemMath";
 import { createParlay } from "@/server/actions/parlays";
-import { setPicksTakenFlag } from "@/server/actions/bankroll";
 import { formatCurrency } from "@/lib/utils/format";
 import { cn } from "@/lib/utils/cn";
 import type { SerializedPick } from "@/lib/dto";
@@ -171,14 +170,13 @@ function SlipCard({
         date,
         placedReal,
       });
-      if (r.ok) {
-        // Mark the legs so they count in the analytics "picks I took" scope.
-        // Flag only: the parlay entry already carries the stake.
-        await setPicksTakenFlag(ids, true);
-      }
+      // createParlay marks the legs as taken only for a real entry; a simulated
+      // slip leaves the "picks I took" scope alone.
       setMsg(
         r.ok
-          ? `Saved${placedReal ? " as a real entry" : " (simulated)"}. ${ids.length} picks marked as yours.`
+          ? placedReal
+            ? `Saved as a real entry. ${ids.length} picks marked as yours.`
+            : "Saved (simulated). Picks not marked as taken."
           : r.error ?? "Could not save.",
       );
       router.refresh();
