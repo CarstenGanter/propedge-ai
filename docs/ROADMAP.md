@@ -242,7 +242,9 @@ on top of the consensus added noise. From v2.0.0:
   they posted) the probability is the books' price at the played line (k = 1). Game logs, matchup and
   context are evidence only, and set the estimate only without a reliable consensus. The 0.33–0.70
   clip stays. A v2.0.0 pick's skill vs market is ~0 by construction; it is measured by CLV and the
-  venue line's gap to the books.
+  venue line's gap to the books. *Amended 2026-11-30:* "reliable" is now the played line's own
+  evidence (readAtLine) — at a posted line, 3+ groups that posted that exact line and agree — never
+  the whole market's label; and quotes older than 6 hours at decision time are dropped.
 - **Board (`boardTier`, pickemMath.ts):** *playable* = an entered Underdog payout the books' price
   beats by 2% — the price decides, even on a line tougher than the books' (amended 2026-11-20: a
   boosted payout can pay for it); *candidate* = no payout yet, a line no tougher than the books', a
@@ -276,6 +278,60 @@ less on closing lines (7 on Nov 29, 1 on Nov 23).
 | Christmas Dec 25 | 3 | 20 |
 | Thu Dec 31 (fetch only; closing → January) | 1 | 4 |
 | **Total** | **59** | **348 of 500 (cushion 152)** |
+
+## Audit remediation (2026-11-30)
+
+An external quantitative and systems audit (leads F-01…F-12) was verified against code and data, then
+fixed in two phases, one task per commit, tests on an isolated SQLite database. Decisions made:
+
+**Accounting (Phase 1).** One real-money ledger (`src/lib/ledger.ts`): placed, non-demo, not
+legacy, in the sport viewed; the old headline (−$25.67) mixed in a simulated slip and every sport.
+NFL real-money P/L is −$13.67 on $68 (−20.1%); all sports −$22.67 on $77. Unverifiable rows are
+`legacy_unresolved` — kept, excluded, never auto-settled: the 2026-07-05/10/18 MLB slips (pending
+with settled legs), three slips with no legs, six 2026-09-10 singles with no pick. A pick is "taken"
+only when a real slip or real single holds it.
+
+**Receipts.** 2026-11-15 Moreau/Herbert: 24.75× (`receipt_verified`; the stored 29.5 kept in the
+slip's audit trail); its typed leg payouts 7.85/2.98 are `user_entered_unverified`. 2026-10-25
+Hill/Dillon: 3.5×, $3 refunded; Dillon's void reason `unknown` (receipt shows only the orange-minus
+icon; the "DNP" note is kept as written). 2026-11-29 Restrepo/Montgomery: 3.08×.
+
+**Settlement.** Slip legs freeze their contract at submission and settle on it. Underdog's rules,
+verified by the user against its Help Center (articles 10982402, 8974260, 11010091, 2026-11): a tie
+is a void; under 2 legs left, or all on one team, refunds; a miss loses; a reduced win waits for the
+payout entered (*needs payout*) — the geometric-mean shortcut is gone. Saved slips record quote
+status (estimated / platform-confirmed) and intent (recommended / tracked / simulated).
+
+**Market and EV (Phase 2).**
+- Exact-line isolation: an exact-line read stands on its own groups. Measured on 3,044 stored NFL
+  props: 542 lose reliability at the played line (43 of 151 picked), none gain.
+- Decision-time staleness: quotes older than `MAX_QUOTE_AGE_MS` (6 h, the existing
+  STALE_QUOTE_MS reused — not fitted) or newer than the decision are dropped. A morning Sunday
+  fetch no longer prices the night game; re-fetching that one game costs ~4 credits a week, not in
+  the December plan and not done automatically.
+- Monotone reads: posted prices pooled where inverted (median 0.07 pp change at the played line,
+  max 2.51 on 961 affected props).
+- Production and research share one exact-line function.
+- F-10: a leg on the 0.33–0.70 clip or extrapolated past the books' lines makes a slip unpriceable.
+  The clip stays.
+- Whole-number lines: win, tie, loss kept apart; slip EV over all three.
+- F-09: per-leg probability source replaces `pIsCalibrated`; stake only on all-exact-line slips.
+- F-11: Underdog re-prices correlation, so a stack's uplift counts only against its confirmed total
+  and the builder no longer seeks stacks.
+- Credits: one slate fetch at a time (lock), and the credit ledger counts as a previous fetch.
+
+**Open for Phase 3.**
+1. *Exact-line asymmetry.* One book at the played line is thin, but a curve read between posted lines
+   from a reliable market is not. Is a 1–2 group exact line better treated as thin (now), or as the
+   curve?
+2. *The 6-hour cap* is a reused number. What decision-time staleness actually hurts CLV? Measurable
+   from the odds store (closing vs. slate quotes by age).
+3. *Reduced-tier payouts.* Collecting the payouts entered for *needs payout* slips would show whether
+   Underdog's reduced tier is the product of the remaining legs' tags.
+4. *Calibration.* None of the three probability sources has been shown calibrated on outcomes; at
+   −0.25% live skill (v2.0.0) and n≈400, a calibration study needs prospective shadow tracking.
+5. *Correlation.* Compare confirmed same-game multipliers against the product of tags to measure
+   Underdog's correlation haircut, against QB_STACK_RHO 0.3.
 
 ## Results so far
 

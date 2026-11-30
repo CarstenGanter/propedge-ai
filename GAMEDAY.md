@@ -43,38 +43,38 @@ Weather is only fetched for outdoor stadiums. A dome showing no weather data is 
 
 Click **Fetch props**. The estimate appears *before* you confirm:
 
-> `N games × 6 markets = N×6 credits`
+> `N games × 4 markets = N×4 credits`
 
-**Roughly 6 credits per game.** A single Thursday or Monday game is ~6; a full Sunday slate is ~90.
-You have 500 per month. The floor setting (25) stops a fetch that would leave you too low.
+**Roughly 4 credits per game** with the four markets enabled in Settings (Rushing Yards, Receiving
+Yards, Receptions, Rush+Rec Yards). A single Thursday or Monday game is ~4; a full Sunday slate
+~50–60. You have 500 per month. The floor setting (25) stops a fetch that would leave you too low.
 
 The fetch asks for eight sportsbooks **plus Underdog and PrizePicks** — same cost, because The
 Odds API bills ten named books as one region. The sportsbooks make the market price; the two pick'em
 sites' lines are compared against it, never averaged in.
 
-**Fetching again is safe** (since 2026-09-30). It updates props in place: lines and payouts you
-typed, "not offered" marks, saved slips and closing lines all survive. Before that fix, a second
-Fetch wiped them.
+**A slate is bought once.** A second Fetch for the same date is refused unless you tick **Fetch
+again** — the app checks both the stored quotes and the credit ledger, so a fetch that paid but crashed
+before saving still counts. Two fetches at once (a double click, or the app and the background job)
+can't both pay: only one runs at a time. If you do fetch again, props update in place: lines and
+payouts you typed, "not offered" marks, saved slips and closing lines all survive.
 
 ### 4. Re-rank — free
 
 Click **Re-rank picks (free)**. Scores every stored prop and builds the board. No credits, so run it
 again any time you change a line.
 
-**What the board is:** a shortlist of the props Underdog is likely to price most fairly — learned
-from the payouts you've entered, Underdog keeps ~6.5% on a coin flip but ~10% on a 65% favourite —
-with at most 4 of any one prop type, so yardage shows up alongside receptions. Expect most board picks
-to sit near 50/50. **None is a bet on its own**; the Books column decides (step 5).
+**What the board is** (v2.0.0, since 2026-11-20): only picks worth a look, in three tiers.
+**Playable** — you've entered Underdog's payout and the books' price beats it by 2%. **Candidate** —
+no payout yet, a line no tougher than the books', a real price, and the books at or above the standard
+break-even (53.5%). Everything else is a **pass**, collapsed under the table. Expect few or none;
+passing is the default. The board keeps at most **Max daily picks** (10), so a whole game — usually
+the night game — can miss it.
 
-(Until 2026-09-28 the board kept only picks rated 55%+. After the v1.5.0 model fix that meant 10 of
-10 low-line reception favourites — Underdog's most expensive picks — and no yardage at all, the one
-place a softer Underdog line has ever turned up.)
-
-The board keeps the day's **top 10**, so a whole game — usually the night game — can miss it. Don't
-re-rank to get it back once games have started; open that game's card and use **All props in this
-game (free)** instead. It scores the game's props (already fetched, no credits) and **Add** puts any
-one of them on the board, leaving every other pick alone. A re-rank now keeps closing lines and any
-pick you took or put in a slip, but it still rebuilds the rest of the board.
+Don't re-rank to get a missed game back once games have started; open that game's card and use **All
+props in this game (free)** instead. It scores the game's props (already fetched, no credits) and
+**Add** puts any one of them on the board, leaving every other pick alone. A re-rank keeps closing
+lines and any pick you took or put in a slip, but it still rebuilds the rest of the board.
 
 ### 5. Enter your pick'em lines ⚠️
 
@@ -110,6 +110,10 @@ suggested slips automatically.
 probability for that side at your line, from a proper multi-book consensus (each book priced at its
 own line, outliers dropped, weighted toward the books that set prop lines). It's **green** only when
 books' probability × payout clears **1.02** — a 2% cushion, because the price is itself an estimate.
+At a line the books posted, the price is those books' own; it counts only when **three independent
+book groups** posted that exact line and agree within 10 points (since 2026-11-30 — one book alone at
+your line never borrows the rest of the market's weight). Prices older than **6 hours** when you look
+are dropped: a morning fetch can't decide an evening bet (re-fetching a single night game costs ~4).
 **Amber** is break-even (1.00–1.02): not an edge. **Red** means you're paying too much. A **"~"** in
 front means fewer than three independent books priced it; that's too thin to call an edge, so it's
 never green. It also appears when your Underdog line sits more than a point beyond every line the books
@@ -152,12 +156,19 @@ The **Suggested slips** panel builds slips only from picks the **books** say bea
 default, "The books"). If nothing qualifies it says so — **passing is the +EV play** that week. A
 "The model" switch shows model-based slips for comparison, with a warning; don't mistake them for an
 edge. Each slip shows a **stake: about X% of your bankroll**, a quarter of the Kelly amount —
-full Kelly assumes the probabilities are exact, which they aren't — and "no stake" when there's no
-edge. Each slip's multiplier is the product of its picks' payouts. **Same-game slips pay a little under that product** (we've seen
-1–7%), so type in the total Underdog shows before saving. See [Slip size](#slip-size).
+full Kelly assumes the probabilities are exact, which they aren't — only when every leg is the books'
+own price at a line they posted; otherwise "no stake". A leg whose model probability sits on the
+0.33–0.70 clip, or whose books' number is extrapolated past the lines they posted, makes the slip
+**not priceable**: no EV at all (the 2026-11-15 24.75× slip read +190% that way). If several suggested
+slips share a player, the panel says so — entering more than one stacks the same outcome. Each slip's multiplier is the product of its picks' payouts. **Same-game slips pay a little under that product** (we've seen
+1–7%), so type in the total Underdog shows before saving, and tick **"…× is the total Underdog shows for exactly
+these picks"**: the slip is then saved as a *confirmed* quote. Changing any leg, line, side or the
+total un-ticks it. See [Slip size](#slip-size).
 
-Tick **I actually placed this slip on Underdog** if you really bet it. Untracked bets are why the
-"picks I took" numbers stay thin.
+Tick **I actually placed this slip on Underdog** if you really bet it — even when it isn't +EV; it's
+saved as *tracked*, not *recommended*, and every real entry belongs in the record. A slip you don't
+tick is *simulated*: it never marks picks as taken and never touches the bankroll or P/L. Each saved
+leg keeps the line, side and payout you entered, so changing a line later can't change how it settles.
 
 ### 8. Closing lines and results — automatic now
 
@@ -171,7 +182,11 @@ each kickoff, once per game, by two schedulers that share a lock so they never p
 
 The same two schedulers also **settle finished picks** (free, ESPN box scores): a pick becomes
 eligible 3½ hours after kickoff, is retried every 30 minutes until ESPN marks the game final, and any
-slip it's in settles with it. Tue and Fri are on the schedule for the mornings after the Monday and
+slip it's in settles with it, under Underdog's rules (verified against its Help Center, 2026-11): a
+tie counts as a void; fewer than two legs left, or the legs left all on one team, is a full refund;
+otherwise a miss loses. When a leg is voided and every other leg hits, Underdog pays a reduced amount
+the app doesn't guess — the slip shows **needs payout** on the Parlays page until you type in what
+Underdog paid. Tue and Fri are on the schedule for the mornings after the Monday and
 Thursday games. A pick ESPN still can't grade after 3 days (usually a name mismatch) is left for the
 Results page, and the log says so.
 
@@ -216,13 +231,12 @@ lower bar.
 
 ### Stacking a QB with his own receiver
 
-If the board offers a quarterback's passing prop and one of his own receivers **on the same side**,
-that pairing is worth taking. Their outcomes are correlated at **+0.34** (measured, n=3,620). That
-lifts the chance both land by roughly 15% relative, while Underdog only trims same-game entries by a
-few percent — so the stack still comes out ahead.
-
-The builder now seeks these automatically and marks them **green** with the uplift shown. Green is
-good. It is not a warning.
+A quarterback's passing prop and one of his own receivers on the same side are correlated (measured
+**+0.34**, n=3,620; the app uses 0.3, rounded down). That raises the chance both land — but Underdog
+**re-prices correlated picks** (its Help Center: the multiplier moves down for positive correlation,
+up for negative), so a stack is not free value. Since 2026-11-30 the builder no longer prefers a
+stack over a stronger pick, and the uplift counts in a slip's EV only once you've confirmed the total
+Underdog shows for that slip; before that it's shown as "a stack could add…" and not counted.
 
 Legal on Underdog as long as some other leg comes from a different team, which the builder enforces.
 
@@ -239,10 +253,11 @@ Two Underdog rules set up the trade-off:
 
 - Your pick **locks at the number you submitted**. Later line moves never touch you — which argues
   for entering early.
-- A player who doesn't play **voids that leg** and the entry pays on the rest — which argues for
-  entering late.
+- A player who doesn't play **voids that leg** and the entry pays a reduced amount on the rest (a
+  2-pick with a void is refunded) — which argues for entering late.
 
-With per-pick pricing a void just removes that leg's payout from the product:
+Roughly, a void removes that leg's payout from the product (Underdog's exact reduced payout is what
+you enter when the slip shows *needs payout*):
 
 | Standard picks at 56% each | EV |
 |---|---|
@@ -305,9 +320,16 @@ stadium table is the authority.
 **Break-even is exact.** It comes from the multiplier alone. Trust it.
 
 **Expected value is not.** On the default "The books" setting it uses the books' probabilities, which
-are good but still estimates; on "The model" it uses the model's, which have scored worse. Use it to
-rank slips against each other, never as a promised return. When the model claims more than 62% per
-leg the app greys it out and says so — prop markets aren't loose enough for an edge that size.
+are good but still estimates; on "The model" it uses the model's, which have scored worse. None of
+them has been shown calibrated against results — the app records where each leg's number came from
+(the books' own price at a posted line, the books' curve at another line, or the model), not a
+calibration claim. Use EV to rank slips against each other, never as a promised return. When a slip
+claims more than 62% per leg the app greys it out — unless every leg is the books' own price at a
+line they posted. A whole-number line can tie (a void); EV then counts the tie, not just wins.
+
+**P/L is real money only.** Analytics and the dashboard count settled entries you marked as placed,
+in the sport you're viewing; simulated slips, and old entries that couldn't be verified (the stale July
+MLB slips, slips with no legs, the 2026-09-10 singles with no pick), are listed as excluded, not hidden.
 
 **Yardage is right-skewed** (since model v1.7.0). A receiver's yards pile up just under his average
 and occasionally spike far above it, so a player averaging exactly the line is only ~45% to go over.
@@ -326,9 +348,9 @@ and outcomes in either direction. It isn't noise-free ranking — treat it as a 
 
 ## Credits
 
-- **~6 per game** per prop fetch (6 markets × 1 game)
-- **~6 per game** again if you capture closing lines with **+ props**
-- Full Sunday ≈ 90; Thursday or Monday ≈ 6
+- **~4 per game** per prop fetch (4 markets × 1 game)
+- Closing lines: 1–3 per game with picks, captured automatically
+- Full Sunday ≈ 50–60; Thursday or Monday ≈ 4
 - **500/month.** Non-game days cost nothing — the daily job skips them.
 - Check remaining in the `/nfl` header. Floor is 25.
 

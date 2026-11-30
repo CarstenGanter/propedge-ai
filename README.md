@@ -145,16 +145,20 @@ Underdog actually pays, and build slips. The step-by-step routine is in [GAMEDAY
   (power method), Over/Under paired by player and line, juice and outlier lines dropped, each book
   turned into the mean it implies, and the means combined with per-book weights
   (`src/lib/analysis/marketConsensus.ts`, `bookProfiles.ts`). The consensus can then be read at any
-  line — the books', Underdog's, PrizePicks' whole-number line with ties refunded. Fewer than three
-  independent books marks the market as thin. Every book's quote is stored on the prop, so the
-  consensus is recomputed when the method changes.
+  line — the books', Underdog's, PrizePicks' whole-number line, where win, tie and loss are kept
+  apart. At a line the books posted, the price is those books' own, and it counts only if three
+  independent book groups posted that exact line and agree; a curve read at another line needs the
+  whole market reliable. P(over) never rises with the line. Quotes older than 6 hours at the moment
+  you decide are dropped. Every book's quote is stored on the prop, so the consensus is recomputed
+  when the method changes.
 - **Pick'em venues from the feed.** Underdog and PrizePicks come in the same request (ten named
   bookmakers bill as one region). Their lines are real; their prices are placeholders, so payouts
   stay manual. Underdog lines fill the line table automatically but never overwrite one you typed.
 - **Credit-safe fetching.** Player props are the only paid call. The page shows the estimate first —
-  *"14 games × 6 markets = 84 credits, ≈267 left (floor 25)"* — and you confirm. Only that slate's
+  *"14 games × 4 markets = 56 credits, ≈267 left (floor 25)"* — and you confirm. Only that slate's
   games and the markets enabled in **Settings → NFL gameday** are fetched; days without NFL games
-  cost nothing.
+  cost nothing. A slate is bought once: a repeat needs **Fetch again**, the credit ledger counts a
+  fetch that paid but never saved, and only one fetch runs at a time.
 - **Free research** (no key, no credits), sourced and linked on each pick:
 
   | Signal | Source |
@@ -172,25 +176,39 @@ Underdog actually pays, and build slips. The step-by-step routine is in [GAMEDAY
   **Books** the sportsbooks' own probability at your line — green when the books already beat the
   price, i.e. Underdog has mispriced the pick relative to the sharp market. **Not offered?** marks a prop Underdog doesn't carry; after 8 empty
   checks of a market the page tells you to stop paying for it.
-- **The board.** Under the Probability profile the day's board is a shortlist, not a list of bets:
-  props ranked by the value Underdog is expected to leave you — a pricing curve learned from the
-  payouts you've entered (it keeps ~6.5% on a coin flip, ~10% on a 65% favourite) — with at most a
-  third of the board from any one prop type. The old 55% floor is used only by the other profiles.
+- **The board** (v2.0.0). Market-first: with a reliable books' price at the played line, that price
+  is the probability. Picks are **playable** (an entered payout the books' price beats by 2%),
+  **candidate** (no payout yet, a line no tougher than the books', books ≥ 53.5%) or **pass** —
+  the default. At most Max daily picks (10) make the board.
 - **Suggested slips.** By default built only from picks whose **books' probability × payout ≥ 1**,
   so the edge doesn't rest on the model; when nothing qualifies the panel says to pass. A "The
   model" switch shows model-based slips for comparison, with a warning that the model has scored
   worse than the market so far. Enforces
-  Underdog's rules (never the same player twice; at least two teams) and **seeks a QB stacked with
-  his own receiver** — measured correlation +0.34, which the fixed payout doesn't fully charge for.
-- **All props in this game (free).** The board keeps the day's top 10, so a game can miss it. Each
+  Underdog's rules (never the same player twice; at least two teams). A QB stacked with his own
+  receiver is allowed but no longer sought: Underdog re-prices correlated picks, so the correlation
+  (measured +0.34, modelled 0.3) counts in EV only against the total Underdog shows for that slip.
+  A leg on the model's 0.33–0.70 clip, or priced past the books' lines, makes a slip not priceable
+  (no EV); a stake is suggested only when every leg is the books' own price at a posted line.
+- **Saved slips.** Each records whether its multiplier is Underdog's confirmed total or an estimate,
+  and whether it was recommended, a real entry kept for tracking, or simulated. Each leg freezes the
+  line, side and payout entered, and settlement grades on that.
+- **All props in this game (free).** The board keeps at most 10 picks, so a game can miss it. Each
   game card can score every prop already fetched for that game and **Add** one to the board without
   re-ranking — safe after kickoff, when a re-rank would rebuild everything.
-- **Settlement.** NFL box scores are read by stat group and machine key (`passingYards`,
+- **Settlement.** Slips follow Underdog's verified rules: a tie is a void; fewer than two legs left,
+  or all on one team, refunds; a miss loses; a reduced win (a void, the rest hit) waits for the
+  payout you enter (**needs payout**) rather than a formula. Re-settling never double-counts.
+  NFL box scores are read by stat group and machine key (`passingYards`,
   `rushingYards`, `receivingYards`, `receptions`, `passingTouchdowns`, `completions/passingAttempts`,
   `rushingAttempts`), with suffix-safe name matching, so every NFL prop type settles automatically.
 
-**Credit budget.** The free tier is 500 credits/month. A full Sunday is ~84 credits for props; a
-Thursday or Monday game ~6. Closing-line capture adds roughly 1–3 credits per game with picks.
+**Credit budget.** The free tier is 500 credits/month. A full Sunday is ~50–60 credits for props
+(4 markets a game); a Thursday or Monday game ~4. Closing-line capture adds roughly 1–3 credits per
+game with picks. The month's plan is in `docs/ROADMAP.md`.
+
+**Real-money P/L.** Analytics and the dashboard count only settled entries marked as actually
+placed, in the sport viewed; the headline, the P/L tables and the bankroll chart come from that one
+list. Simulated slips and unverified legacy entries are listed as excluded.
 
 ---
 
