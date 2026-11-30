@@ -17,12 +17,13 @@ import { boardTier, entryMultiplier, pickBreakEven, pickValue, PICKEM_MULTIPLIER
  * actually has and throwing away the one edge available here that needs no
  * forecasting skill at all.
  *
- * Because a fixed multiplier pays only when every leg hits, the payoff depends
- * solely on P(all legs hit) — and positive correlation raises that number while
- * the multiplier, priced as if the legs were independent, does not move. So this
- * builder now *seeks* a QB/receiver stack rather than avoiding one. (Against a
- * true-odds sportsbook the opposite is correct, because the book reprices
- * correlation; that is where the older instinct came from.)
+ * Positive correlation raises P(all legs hit), but Underdog re-prices
+ * correlated picks — the multiplier moves down for positive correlation and up
+ * for negative (Help Center, verified 2026-11). So a stack is not free value:
+ * the builder no longer prefers a stack partner over a stronger pick, and the
+ * uplift counts in a slip's EV only against the total Underdog actually shows
+ * (slipEconomics' correlationPriced). Before 2026-11-30 this comment said the
+ * multiplier ignored correlation, and the builder sought stacks on purpose.
  *
  * A player's team comes from `teamId`, never from the prop's `team` field,
  * which holds the home side for Odds-API props and so cannot tell team-mates
@@ -257,16 +258,11 @@ export function buildSuggestedSlips(
       (legs.length < size - 1 || spansTwoTeams([...legs, c]));
 
     while (legs.length < size) {
-      // 1. A QB/receiver stack partner for a leg already chosen. Correlation is
-      //    free expected value against a multiplier priced as if independent,
-      //    so this is preferred over a marginally stronger unrelated pick.
-      const stack = legs.length > 0
-        ? sorted.find((c) => eligible(c) && legs.some((l) => stackRho(l, c) > 0))
-        : undefined;
-      // 2. Otherwise the best pick from a game not yet represented.
+      // 1. The best pick from a game not yet represented. (No preference for a
+      //    QB/receiver stack: Underdog re-prices correlation, so it is not free.)
       const fresh = sorted.find((c) => eligible(c) && legs.every((l) => l.gameKey !== c.gameKey));
-      // 3. Otherwise anything legal.
-      const next = stack ?? fresh ?? sorted.find(eligible);
+      // 2. Otherwise anything legal.
+      const next = fresh ?? sorted.find(eligible);
       if (!next) break;
       legs.push(next);
     }
@@ -325,8 +321,8 @@ function flagsFor(legs: SlipCandidate[]): SlipFlag[] {
           tone: "good",
           text:
             `${a.playerName} + ${b.playerName} is a same-team stack — their outcomes move together ` +
-            `(measured correlation +0.34). The multiplier is priced as if they were independent, so ` +
-            `this raises the chance the whole slip lands. Chosen on purpose, not a hazard.`,
+            `(measured +0.34; the model uses ${QB_STACK_RHO}). Underdog re-prices correlated picks, so ` +
+            `the lift counts only against the total Underdog shows for this slip — confirm it before trusting the EV.`,
         });
       } else if (a.gameKey === b.gameKey && a.teamId && b.teamId && a.teamId !== b.teamId) {
         flags.push({

@@ -148,19 +148,30 @@ describe("buildSuggestedSlips", () => {
     expect(stackRho(qb, { ...wr, teamId: null })).toBe(0);
   });
 
-  it("prefers a stack partner over a higher-confidence unrelated pick", () => {
+  it("F-11: no longer passes over a stronger pick for a stack partner (Underdog re-prices correlation)", () => {
     const pool = [
       cand("qb", "Echo QB", "Chiefs", "Broncos", 70, "OVER", "KC", "Passing Yards"),
-      cand("far", "Bravo RB", "Lions", "Saints", 69, "OVER", "DET"), // higher conf than the stack partner
+      cand("far", "Bravo RB", "Lions", "Saints", 69, "OVER", "DET"),
+      cand("other", "Delta WR", "Bills", "Jets", 65, "OVER", "BUF"),
       cand("wr", "Whiskey WR", "Chiefs", "Broncos", 60, "OVER", "KC", "Receiving Yards"),
     ];
     const [three] = buildSuggestedSlips(pool, [3]);
-    expect(three.legs.map((l) => l.pickId)).toEqual(["qb", "wr", "far"]);
+    expect(three.legs.map((l) => l.pickId)).toEqual(["qb", "far", "other"]);
+    expect(correlatedPairsFor(three.legs)).toEqual([]);
+  });
 
+  it("a stack that ranks on merit is still built, and flagged as priced by Underdog", () => {
+    const pool = [
+      cand("qb", "Echo QB", "Chiefs", "Broncos", 70, "OVER", "KC", "Passing Yards"),
+      cand("far", "Bravo RB", "Lions", "Saints", 69, "OVER", "DET"),
+      cand("wr", "Whiskey WR", "Chiefs", "Broncos", 60, "OVER", "KC", "Receiving Yards"),
+    ];
+    const [three] = buildSuggestedSlips(pool, [3]);
+    expect(three.legs.map((l) => l.pickId)).toEqual(["qb", "far", "wr"]);
+    expect(correlatedPairsFor(three.legs)).toEqual([{ i: 0, j: 2, rho: QB_STACK_RHO }]);
     const good = three.flags.filter((f) => f.tone === "good");
     expect(good).toHaveLength(1);
-    expect(good[0].text).toMatch(/same-team stack/);
-    expect(correlatedPairsFor(three.legs)).toEqual([{ i: 0, j: 1, rho: QB_STACK_RHO }]);
+    expect(good[0].text).toMatch(/Underdog re-prices correlated picks/);
   });
 
   it("still refuses a stack that would leave the entry on a single team", () => {

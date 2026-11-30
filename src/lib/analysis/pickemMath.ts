@@ -93,8 +93,10 @@ export interface SlipEconomics {
   modelPerLeg: number | null;
   /** Geometric mean of the raw leg probabilities, before any correlation uplift. */
   rawPerLeg: number | null;
-  /** How much correlation raised P(all) over the independent product (0 when none). */
+  /** How much correlation raised P(all) in the EV (0 unless the multiplier is Underdog's confirmed quote). */
   correlationUplift: number;
+  /** What correlation would add before Underdog's re-pricing — shown, never counted against an estimate. */
+  potentialCorrelationUplift: number;
   /** Expected profit per unit staked; null when the slip is unpriceable. */
   ev: number | null;
   /** Why no EV was computed (a clipped or extrapolated leg); null when priced. */
@@ -193,6 +195,15 @@ export function slipEconomics(
   opts?: {
     /** Per leg, in order. Missing legs count as MODEL_BLENDED. */
     legSources?: ProbabilitySource[];
+    /**
+     * True only when the multiplier is the total Underdog showed for these legs
+     * (PLATFORM_CONFIRMED). Underdog re-prices correlated picks — down for
+     * positive correlation — so the uplift from correlatedPairs is counted
+     * only against its actual quote. Against an estimated multiplier (the
+     * product of pick payouts) the uplift would be counted while Underdog's
+     * haircut is not: it is reported as potentialCorrelationUplift instead.
+     */
+    correlationPriced?: boolean;
     correlatedPairs?: CorrelatedPair[];
     /**
      * Per leg, in the same order: whether its probability is usable. A leg
@@ -217,7 +228,8 @@ export function slipEconomics(
   const clamped = legProbabilities.map((p) => Math.max(0, Math.min(1, p)));
   const pairs = opts?.correlatedPairs ?? [];
   const independentPAll = clamped.reduce((a, b) => a * b, 1);
-  const modelPAll = pairs.length > 0 ? jointHitProbability(clamped, pairs) : independentPAll;
+  const jointPAll = pairs.length > 0 ? jointHitProbability(clamped, pairs) : independentPAll;
+  const modelPAll = opts?.correlationPriced ? jointPAll : independentPAll;
   const be = breakEvenPerLeg(multiplier, legs);
   const valid = Number.isFinite(multiplier) && multiplier > 0 && legs > 0;
   const sources: ProbabilitySource[] = legProbabilities.map((_, i) => opts?.legSources?.[i] ?? "MODEL_BLENDED");
@@ -239,6 +251,7 @@ export function slipEconomics(
     modelPerLeg,
     rawPerLeg,
     correlationUplift: independentPAll > 0 ? modelPAll / independentPAll - 1 : 0,
+    potentialCorrelationUplift: independentPAll > 0 ? jointPAll / independentPAll - 1 : 0,
     ev,
     unpriceableReason: unpriceable ? unpriced.join("; ") : null,
     pushAware,

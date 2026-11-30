@@ -195,16 +195,24 @@ describe("jointHitProbability", () => {
 });
 
 describe("slipEconomics with correlated legs", () => {
-  it("separates the structural uplift from an implausible per-leg claim", () => {
+  it("counts the stack's uplift only against Underdog's confirmed total, which already carries its re-pricing", () => {
     const pairs = [{ i: 0, j: 1, rho: 0.3 }];
-    const econ = slipEconomics(3, [0.56, 0.56], { correlatedPairs: pairs });
-    expect(econ.correlationUplift).toBeGreaterThan(0);
+    const confirmed = slipEconomics(3, [0.56, 0.56], { correlatedPairs: pairs, correlationPriced: true });
+    expect(confirmed.correlationUplift).toBeGreaterThan(0);
     // The average leg is unchanged; only the joint probability moves.
-    expect(econ.rawPerLeg).toBeCloseTo(0.56, 6);
-    expect(econ.modelPerLeg!).toBeGreaterThan(econ.rawPerLeg!);
-    // Correlation flips the verdict without either leg improving.
-    expect(slipEconomics(3, [0.56, 0.56]).verdict).toBe("negative");
-    expect(econ.verdict).toBe("positive");
+    expect(confirmed.rawPerLeg).toBeCloseTo(0.56, 6);
+    expect(confirmed.modelPerLeg!).toBeGreaterThan(confirmed.rawPerLeg!);
+    expect(confirmed.verdict).toBe("positive");
+  });
+
+  it("F-11: against an estimated multiplier the uplift is shown as potential, never counted, and cannot flip the verdict", () => {
+    const pairs = [{ i: 0, j: 1, rho: 0.3 }];
+    const estimated = slipEconomics(3, [0.56, 0.56], { correlatedPairs: pairs });
+    expect(estimated.correlationUplift).toBe(0);
+    expect(estimated.potentialCorrelationUplift).toBeGreaterThan(0);
+    expect(estimated.modelPAll).toBeCloseTo(0.56 * 0.56, 12);
+    expect(estimated.verdict).toBe("negative");
+    expect(estimated.verdict).toBe(slipEconomics(3, [0.56, 0.56]).verdict);
   });
 
   it("does not let correlation trip the overconfidence guard", () => {

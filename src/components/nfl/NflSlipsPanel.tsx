@@ -150,12 +150,17 @@ function SlipCard({
   // too — the model's own numbers have scored worse than the market's.
   const useBooks = basis === "market" && slip.legs.every((l) => l.marketProb != null);
   const legProbs = slip.legs.map((l) => (useBooks ? (l.marketProb as number) : l.confidenceScore / 100));
+  // Whether the multiplier is Underdog's own quote for exactly these legs.
+  const currentKey = quoteKey(slip.legs, mult);
+  const quote = quoteStatusFor(confirmedKey, currentKey);
   const econ = slipEconomics(mult, legProbs, {
     // Where each leg's number came from — provenance, not calibration.
     legSources: slip.legs.map((l): ProbabilitySource =>
       !useBooks ? "MODEL_BLENDED" : l.marketSource === "EXACT_LINE" ? "EXACT_LINE_CONSENSUS" : "CURVE_TRANSLATED",
     ),
     correlatedPairs: correlatedPairsFor(slip.legs),
+    // Underdog re-prices correlated picks; the stack's uplift counts only against its confirmed quote.
+    correlationPriced: quote === "PLATFORM_CONFIRMED",
     // On the books' numbers a leg beyond their posted lines is no price; on the
     // model's, a leg on the 0.33–0.70 clip is none. Either makes EV unpriceable.
     legPricing: slip.legs.map((l) => (useBooks ? { priced: l.marketPriced } : { clipped: l.probClipped })),
@@ -166,8 +171,6 @@ function SlipCard({
   // sizes from the probability, and nothing else here has earned that trust.
   const kelly = econ.overconfident || econ.ev == null || !econ.allExactLine ? 0 : quarterKelly(mult, econ.modelPAll);
   const source = useBooks ? "books" : "model";
-  const currentKey = quoteKey(slip.legs, mult);
-  const quote = quoteStatusFor(confirmedKey, currentKey);
   const intent = entryIntentFor({ placedReal, recommended: isRecommended(econ, source) });
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   const evTone =
@@ -283,11 +286,16 @@ function SlipCard({
         <span>
           <span className="tabular-nums">{econ.modelPerLeg == null ? "—" : pct(econ.modelPerLeg)}</span> per leg ·{" "}
           <span className="tabular-nums">{pct(econ.modelPAll)}</span> all hit
-          {econ.correlationUplift > 0.001 && (
+          {econ.correlationUplift > 0.001 ? (
             <span className="ml-1 text-success">
-              (+{(econ.correlationUplift * 100).toFixed(0)}% from the stack)
+              (+{(econ.correlationUplift * 100).toFixed(0)}% from the stack, against Underdog&apos;s confirmed total)
             </span>
-          )}
+          ) : econ.potentialCorrelationUplift > 0.001 ? (
+            <span className="ml-1 text-muted-foreground">
+              (a stack could add {(econ.potentialCorrelationUplift * 100).toFixed(0)}%, but Underdog re-prices correlated
+              picks — counted only once you confirm its total)
+            </span>
+          ) : null}
         </span>
 
         <span className="text-muted-foreground">Stake</span>
