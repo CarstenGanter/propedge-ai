@@ -37,7 +37,7 @@ import { AccuracyFilterBar } from "@/components/AccuracyFilterBar";
 import { isVisibleSport } from "@/components/visibleSports";
 import { LEAGUE_LABELS, type League } from "@/lib/teamLeagues";
 import { computeCalibration, recentTrend } from "@/lib/analysis/calibration";
-import { brierScore, logLoss, brierSkillScore, clvSummary } from "@/lib/analysis/modelQuality";
+import { brierScore, logLoss, brierSkillScore, clvBuckets, clvSummary, greenPanelRows, type CLVSummary } from "@/lib/analysis/modelQuality";
 import { CaptureClosingLinesButton } from "@/components/CaptureClosingLinesButton";
 import { MarketSkillPanel } from "@/components/MarketSkillPanel";
 import { liveModelVersions, loadBoardPicks, overGapRows, payoutRoi, skillSection, type BoardPicks } from "@/lib/predictionReport";
@@ -146,6 +146,8 @@ export default async function AnalyticsPage({
       .filter((p) => p.entryProb != null && p.closingProb != null)
       .map((p) => ({ entryProb: p.entryProb as number, closingProb: p.closingProb as number, status: p.status })),
   );
+  // Picks priced at entry that never got a closing line: outside "captured".
+  const propNoClose = propModel.filter((p) => p.entryProb != null && p.closingProb == null && p.status !== "void").length;
   const teamClv = clvSummary(
     teamModel
       .filter((t) => t.closingWinProb != null)
@@ -428,7 +430,7 @@ export default async function AnalyticsPage({
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-3">
               <ClvCard title="Team picks (moneyline)" clv={teamClv} />
-              <ClvCard title="Player props" clv={propClv} />
+              <ClvCard title="Player props" clv={propClv} noClose={propNoClose} />
               <GreenPicksCard board={boardPicks} />
             </CardContent>
           </Card>
@@ -615,14 +617,9 @@ function SignificanceCard({
   );
 }
 
-function ClvCard({
-  title,
-  clv,
-}: {
-  title: string;
-  clv: { count: number; avgClv: number; beatCloseRate: number; positive: number; negative: number };
-}) {
-  if (clv.count === 0) {
+function ClvCard({ title, clv, noClose }: { title: string; clv: CLVSummary; noClose?: number }) {
+  const buckets = clvBuckets(clv);
+  if (buckets.captured === 0) {
     return (
       <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
         <p className="text-sm font-medium">{title}</p>
@@ -635,10 +632,12 @@ function ClvCard({
       <p className="text-sm font-medium">{title}</p>
       <div className="mt-2 space-y-1 text-sm">
         <div className="flex justify-between">
-          <span className="text-muted-foreground">Avg CLV</span>
+          <span className="text-muted-foreground" title="Mean of (closing − entry) probability of your side, in percentage points">
+            Avg CLV
+          </span>
           <span className={cn("font-medium tabular-nums", clv.avgClv >= 0 ? "text-success" : "text-danger")}>
             {clv.avgClv >= 0 ? "+" : ""}
-            {clv.avgClv.toFixed(2)} pts
+            {clv.avgClv.toFixed(2)} pp
           </span>
         </div>
         <div className="flex justify-between">
@@ -647,11 +646,25 @@ function ClvCard({
         </div>
         <div className="flex justify-between">
           <span className="text-muted-foreground">Captured</span>
-          <span className="tabular-nums text-muted-foreground">
-            {clv.count} ({clv.positive}↑ / {clv.negative}↓)
-          </span>
+          <span className="tabular-nums text-muted-foreground">{buckets.captured}</span>
         </div>
+        {buckets.rows.map((r) => (
+          <div key={r.key} className="flex justify-between pl-3 text-xs">
+            <span className="text-muted-foreground">{r.label}</span>
+            <span className="tabular-nums text-muted-foreground">{r.n}</span>
+          </div>
+        ))}
+        {noClose != null && noClose > 0 && (
+          <div className="flex justify-between text-xs">
+            <span className="text-muted-foreground">No closing line (not in captured)</span>
+            <span className="tabular-nums text-muted-foreground">{noClose}</span>
+          </div>
+        )}
       </div>
+      <p className="mt-2 text-2xs leading-snug text-muted-foreground">
+        pp = percentage points of probability: 52% → 53% is +1 pp. The average and beat-the-close are over the{" "}
+        {clv.count} non-void picks, unchanged ones included; voided picks are left out.
+      </p>
     </div>
   );
 }
@@ -673,14 +686,14 @@ function GreenPicksCard({ board }: { board: BoardPicks }) {
             {board.green.length === 0 ? "none yet" : `${hits}/${board.green.length} hit`}
           </span>
         </div>
-        <div className="flex justify-between">
-          <span className="text-muted-foreground">Unpriced (no payout entered)</span>
-          <span className="tabular-nums text-muted-foreground">{board.unpriced.length}</span>
-        </div>
-        <div className="flex justify-between">
-          <span className="text-muted-foreground">…green only at an assumed 1.87×</span>
-          <span className="tabular-nums text-muted-foreground">{board.unpricedAtStandard.length}</span>
-        </div>
+        {greenPanelRows(board)
+          .slice(1)
+          .map((r) => (
+            <div key={r.label} className="flex justify-between gap-2 text-xs">
+              <span className="text-muted-foreground">{r.label}</span>
+              <span className="tabular-nums text-muted-foreground">{r.n}</span>
+            </div>
+          ))}
       </div>
     </div>
   );

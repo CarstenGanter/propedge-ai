@@ -156,3 +156,34 @@ function round2(x: number) {
 function round4(x: number) {
   return Math.round(x * 10000) / 10000;
 }
+
+/**
+ * Every captured closing line in exactly one bucket, so the rows shown always
+ * add up to the captured total (2026-11-30: the card showed 54↑ / 74↓ of 160
+ * and the other 32 — unchanged — were nowhere on the page).
+ */
+export function clvBuckets(s: CLVSummary): { captured: number; rows: { key: "up" | "down" | "unchanged" | "void"; label: string; n: number }[] } {
+  return {
+    captured: s.count + s.voidExcluded,
+    rows: [
+      { key: "up", label: "Moved toward the pick", n: s.positive },
+      { key: "down", label: "Moved against it", n: s.negative },
+      { key: "unchanged", label: "Unchanged (under 0.05 pp)", n: s.neutral },
+      { key: "void", label: "Voided pick, not scored", n: s.voidExcluded },
+    ],
+  };
+}
+
+/**
+ * The green-pick panel's rows, each pick in exactly one: green at its entered
+ * payout; no payout entered but green at an assumed standard 1.87×; no payout
+ * entered and not green even then. (The loader's unpricedAtStandard is a
+ * subset of unpriced; two bare counts read as two separate groups.)
+ */
+export function greenPanelRows(board: { green: unknown[]; unpriced: unknown[]; unpricedAtStandard: unknown[] }): { label: string; n: number }[] {
+  return [
+    { label: "Green at the entered payout", n: board.green.length },
+    { label: "No payout entered — would be green at an assumed 1.87×", n: board.unpricedAtStandard.length },
+    { label: "No payout entered — not green even at 1.87×", n: board.unpriced.length - board.unpricedAtStandard.length },
+  ];
+}

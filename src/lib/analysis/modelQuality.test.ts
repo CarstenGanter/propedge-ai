@@ -3,6 +3,8 @@ import {
   brierScore,
   logLoss,
   brierSkillScore,
+  clvBuckets,
+  greenPanelRows,
   reliabilityCurve,
   clvSummary,
   clvDayAndToDate,
@@ -114,5 +116,30 @@ describe("clv for a day and to date", () => {
     expect(r.toDate.count).toBe(2); // the 26th is not in it; the void is in neither
     expect(r.toDate.avgClv).toBeCloseTo(0, 2);
     expect(r.toDate.beatCloseRate).toBeCloseTo(50, 1);
+  });
+});
+
+describe("clvBuckets", () => {
+  it("puts every captured closing line in exactly one row", () => {
+    const items = [
+      { entryProb: 0.5, closingProb: 0.52, status: "hit" },
+      { entryProb: 0.5, closingProb: 0.48, status: "miss" },
+      { entryProb: 0.5, closingProb: 0.5, status: "hit" },
+      { entryProb: 0.5, closingProb: 0.5003, status: "miss" },
+      { entryProb: 0.5, closingProb: 0.6, status: "void" },
+    ] as const;
+    const b = clvBuckets(clvSummary(items.map((x) => ({ ...x }))));
+    expect(b.captured).toBe(5);
+    expect(Object.fromEntries(b.rows.map((r) => [r.key, r.n]))).toEqual({ up: 1, down: 1, unchanged: 2, void: 1 });
+    expect(b.rows.reduce((s, r) => s + r.n, 0)).toBe(b.captured);
+  });
+});
+
+describe("greenPanelRows", () => {
+  it("splits unpriced picks into mutually exclusive rows that add up", () => {
+    const n = (k: number) => Array.from({ length: k }, () => ({}));
+    const rows = greenPanelRows({ green: n(2), unpriced: n(96), unpricedAtStandard: n(36) });
+    expect(rows.map((r) => r.n)).toEqual([2, 36, 60]);
+    expect(rows[1].n + rows[2].n).toBe(96);
   });
 });
