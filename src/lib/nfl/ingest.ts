@@ -3,7 +3,8 @@ import { getSettings } from "@/lib/settings";
 import { hasKey } from "@/lib/providers/config";
 import { estimateCredits, fetchPlayerProps, filterEventsForSlate, listEvents, notStartedYet } from "@/lib/providers/live/theOddsApi";
 import { saveQuotes } from "@/lib/oddsStore";
-import { getOddsCredits, recordOddsCredits } from "@/lib/providerCache";
+import { getOddsCredits, recordOddsCredits, releaseLock, tryAcquireLock } from "@/lib/providerCache";
+
 import { withCreditKind } from "@/lib/creditLedger";
 import { ingestOddsPropsForSport } from "@/lib/oddsIngest";
 import { generatePicksForDate, type GenerationSummary } from "@/lib/generate";
@@ -12,10 +13,14 @@ import { findNflGame, getNflSlate, type NflGame } from "./schedule";
 import { warmNflGameContexts } from "./gameContext";
 import { getDefenseAgg, refreshNflDefense, type DefenseRefreshSummary } from "./defenseCache";
 import { nflSeasonForDate, toNflSlateDate } from "./slate";
-import { previousSlateFetch, refetchBlock, type PreviousFetch } from "./fetchGuard";
+import { ledgerSlateFetch, mergePreviousFetch, previousSlateFetch, refetchBlock, type PreviousFetch } from "./fetchGuard";
 import { prisma } from "@/lib/db/client";
 import { ladderPropTypesFor, RUSH_LADDERS } from "./ladderPlan";
 import { planFor, spendVsPlan } from "@/lib/creditPlan";
+
+/** Held while a slate fetch is buying props; the same expiry as the other paid and scheduled jobs' locks. */
+const SLATE_LOCK_KEY = "lock:nfl:slate-fetch";
+const SLATE_LOCK_TTL_MS = 10 * 60_000;
 
 /**
  * NFL game-day orchestration. Everything except the Odds API pull is free:
@@ -134,7 +139,13 @@ export async function estimateNflFetch(date: string, opts?: { allowRefetch?: boo
   else if (priced.length === 0) est.reason = "The Odds API lists no upcoming games for this date (already started, or not posted yet)";
   else if (!est.allowed) est.reason = `Would leave ${creditsAfter} credits, below your floor of ${floor}`;
 
-  const previous = await storedSlateFetch(date);
+  // Stored quotes, or failing those the credit ledger: a game paid for but
+  // never stored (a crash mid-fetch) still counts as bought.
+  const ledgerRows = await prisma.creditSpend.findMany({
+    where: { kind: "slate", status: 200, at: { gte: new Date(Date.parse(`${date}T00:00:00Z`) - 3 * 86_400_000) } },
+    select: { endpoint: true, status: true, at: true },
+  });
+  const previous = mergePreviousFetch(await storedSlateFetch(date), ledgerSlateFetch(ledgerRows, priced.map((e) => e.id)));
   est.previousFetch = previous ? { at: previous.at.toISOString(), games: previous.games } : null;
   const block = refetchBlock(previous, Boolean(opts?.allowRefetch));
   if (block && est.allowed) {
@@ -210,43 +221,52 @@ export async function ingestNflSlate(
     return { ...summary, skipped: true, reason: `No NFL games on ${date} — nothing fetched (0 credits).` };
   }
 
-  if (!opts?.skipOddsFetch) {
-    const estimate = await estimateNflFetch(date, { allowRefetch: opts?.allowRefetch });
-    summary.estimate = estimate;
-    summary.creditsRemaining = estimate.creditsKnownRemaining;
-    if (estimate.allowed) {
-      const settings = await getSettings();
-      const r = await withCreditKind("slate", () =>
-        ingestOddsPropsForSport("NFL", {
-          maxEvents: settings.nflMaxGames,
-          slateDate: date,
-          toSlate: toNflSlateDate,
-          propTypes: settings.nflMarkets,
-          gameIdResolver: (home, away) => findNflGame(slate, home, away)?.eventId ?? null,
-        }),
-      );
-      summary.propsImported = r.imported;
-      summary.creditsRemaining = r.creditsRemaining ?? summary.creditsRemaining;
-      summary.underdogPricesReal = r.underdogPricesReal;
-      if (r.error) summary.error = r.error; // a failed or partial fetch
-      // Alternate ladders: quotes for the odds store only, priced into the estimate above.
-      // Exactly the ladders the estimate priced, so the spend matches what was confirmed.
-      if (r.ok && estimate.altMarkets.length > 0) {
-        const alt = await withCreditKind("alt", () =>
-          fetchPlayerProps(process.env.ODDS_API_KEY!, "NFL", {
+  // One slate fetch at a time, across the app and the background jobs: two at
+  // once would both pass the repeat guard and both pay. Same lock and expiry as
+  // the closing-capture, news and settle jobs.
+  const locked = !opts?.skipOddsFetch && !(await tryAcquireLock(SLATE_LOCK_KEY, `slate ${date}`, SLATE_LOCK_TTL_MS));
+  if (locked) summary.reason = "Another props fetch is running right now — not buying the same games twice. Try again in a minute.";
+  if (!opts?.skipOddsFetch && !locked) {
+    try {
+      const estimate = await estimateNflFetch(date, { allowRefetch: opts?.allowRefetch });
+      summary.estimate = estimate;
+      summary.creditsRemaining = estimate.creditsKnownRemaining;
+      if (estimate.allowed) {
+        const settings = await getSettings();
+        const r = await withCreditKind("slate", () =>
+          ingestOddsPropsForSport("NFL", {
             maxEvents: settings.nflMaxGames,
             slateDate: date,
             toSlate: toNflSlateDate,
-            propTypes: estimate.altMarkets,
-            alternates: true,
+            propTypes: settings.nflMarkets,
+            gameIdResolver: (home, away) => findNflGame(slate, home, away)?.eventId ?? null,
           }),
         );
-        await recordOddsCredits(alt.status.remaining, alt.status.used);
-        summary.altQuotes = await saveQuotes(alt.quotes, new Date(), "alt");
-        if (alt.status.remaining != null) summary.creditsRemaining = alt.status.remaining;
+        summary.propsImported = r.imported;
+        summary.creditsRemaining = r.creditsRemaining ?? summary.creditsRemaining;
+        summary.underdogPricesReal = r.underdogPricesReal;
+        if (r.error) summary.error = r.error; // a failed or partial fetch
+        // Alternate ladders: quotes for the odds store only, priced into the estimate above.
+        // Exactly the ladders the estimate priced, so the spend matches what was confirmed.
+        if (r.ok && estimate.altMarkets.length > 0) {
+          const alt = await withCreditKind("alt", () =>
+            fetchPlayerProps(process.env.ODDS_API_KEY!, "NFL", {
+              maxEvents: settings.nflMaxGames,
+              slateDate: date,
+              toSlate: toNflSlateDate,
+              propTypes: estimate.altMarkets,
+              alternates: true,
+            }),
+          );
+          await recordOddsCredits(alt.status.remaining, alt.status.used);
+          summary.altQuotes = await saveQuotes(alt.quotes, new Date(), "alt");
+          if (alt.status.remaining != null) summary.creditsRemaining = alt.status.remaining;
+        }
+      } else {
+        summary.reason = estimate.reason;
       }
-    } else {
-      summary.reason = estimate.reason;
+    } finally {
+      await releaseLock(SLATE_LOCK_KEY);
     }
   }
 

@@ -32,3 +32,33 @@ export function refetchBlock(previous: PreviousFetch | null, allowRefetch: boole
   const at = previous.at.toLocaleTimeString("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" });
   return `Already fetched for this date at ${at} Central (${previous.games} game${previous.games === 1 ? "" : "s"}). Tick "Fetch again" to buy it a second time.`;
 }
+
+/**
+ * Games the credit ledger shows were already bought by a slate fetch: every
+ * paid request is logged (CreditSpend) as it returns, with its endpoint, so a
+ * fetch whose quotes never got stored — a crash or restart mid-run — still
+ * counts as made. Pure: parses the logged path ".../events/{id}/odds".
+ */
+export function ledgerSlateFetch(
+  rows: { endpoint: string; status: number; at: Date }[],
+  eventIds: string[],
+): PreviousFetch | null {
+  const wanted = new Set(eventIds);
+  const paid = new Map<string, Date>();
+  for (const r of rows) {
+    if (r.status !== 200) continue;
+    const m = /\/events\/([^/?]+)\/odds/.exec(r.endpoint);
+    if (!m || !wanted.has(m[1])) continue;
+    const prev = paid.get(m[1]);
+    if (!prev || r.at > prev) paid.set(m[1], r.at);
+  }
+  if (paid.size === 0) return null;
+  return { at: new Date(Math.max(...[...paid.values()].map((d) => d.getTime()))), games: paid.size };
+}
+
+/** The later and larger of two records of a previous fetch. */
+export function mergePreviousFetch(a: PreviousFetch | null, b: PreviousFetch | null): PreviousFetch | null {
+  if (!a) return b;
+  if (!b) return a;
+  return { at: a.at > b.at ? a.at : b.at, games: Math.max(a.games, b.games) };
+}
