@@ -104,21 +104,23 @@ export interface EntrySettlement {
 }
 
 /**
- * Settle a pick'em slip from its legs. A push or void removes a leg.
+ * Settle a pick'em slip from its legs.
  *
- * Underdog Standard rules as applied here — CONSERVATIVE, NOT YET VERIFIED
- * against Underdog's Help Center (its pages refused automated reads on
- * 2026-11-30), so each is flagged for confirmation:
- *  1. Fewer than 2 legs left, or the legs left all from one team → refunded,
- *     whatever those legs did. Verified for one case only: the 2026-10-25
- *     receipt (Dillon void, Hill missed → $3 refunded).
- *  2. A miss among the legs left → lost.
- *  3. Every leg hit, none removed → paid at the slip's multiplier.
- *  4. Every leg left hit after a removal → NOT computed. The old geometric-mean
- *     shortcut (multiplier^(left/n)) fabricated a payout whenever the legs had
- *     different payout tags or a correlation trim; the slip is marked
- *     provisional_reduced until the payout Underdog paid is confirmed.
- *  5. A tie (push) is treated like a void: the leg is removed. Unverified.
+ * Underdog Standard rules, verified by the user against Underdog's Help Center
+ * (articles 10982402, 8974260, 11010091; as of 2026-11):
+ *  1. A tie counts as a void: the leg is removed.
+ *  2. Fewer than 2 legs left → full refund, whether the remaining leg won or
+ *     lost (as on the 2026-10-25 receipt: Dillon void, Hill missed → $3 back).
+ *  3. The legs left all from one team → full refund. Applied only when every
+ *     remaining leg's team is known; an unknown team never forces a refund.
+ *  4. 2+ legs left across 2+ teams: a miss → lost; all hit → paid at a reduced
+ *     tier. The reduced payout is NOT computed here: legs can carry unequal
+ *     payout tags and Underdog re-prices correlated picks (down for positive
+ *     correlation, up for negative), so the old geometric-mean shortcut
+ *     (multiplier^(left/n)) fabricated a number. The slip is marked
+ *     provisional_reduced ("needs payout") until the payout Underdog paid is
+ *     confirmed.
+ *  5. Every leg hit, none removed → paid at the slip's multiplier.
  * A pure function of its inputs: settling the same slip twice gives the same
  * result, and callers write it with set (never increment), so re-running
  * settlement cannot double-count.
