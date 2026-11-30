@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db/client";
 import { playedLine } from "@/lib/settlement";
 import { recalcParlay } from "@/lib/settle";
 import { freezeLegContract, legSettlement } from "@/lib/legContract";
+import { normalizeEntryMeta } from "@/lib/analysis/entryIntent";
 import { parlayPayout } from "@/lib/analysis/parlayCorrelation";
 import { todaySlate } from "@/lib/utils/dates";
 import { syncPickTakenFlags } from "@/lib/takenFlags";
@@ -21,6 +22,10 @@ export async function createParlay(input: {
   pickIds: string[];
   placedReal?: boolean;
   date?: string;
+  /** ESTIMATED | PLATFORM_CONFIRMED — see entryIntent.ts. */
+  quoteStatus?: string | null;
+  /** RECOMMENDED | TRACKED_NEGATIVE_EV | SIMULATED — forced to SIMULATED when not placed. */
+  entryIntent?: string | null;
 }): Promise<{ ok: boolean; id?: string; error?: string }> {
   if (input.pickIds.length < 2) {
     return { ok: false, error: "A parlay needs at least 2 legs." };
@@ -59,6 +64,7 @@ export async function createParlay(input: {
       projectedPayout,
       placedReal: Boolean(input.placedReal),
       isDemo: picks.every((p) => p.isDemo),
+      ...normalizeEntryMeta({ placedReal: Boolean(input.placedReal), quoteStatus: input.quoteStatus, entryIntent: input.entryIntent }),
       legs: { create: legs },
     },
     include: { legs: true },

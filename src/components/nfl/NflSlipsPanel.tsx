@@ -17,6 +17,7 @@ import {
 import { parlayPayout } from "@/lib/analysis/parlayCorrelation";
 import { quarterKelly, slipEconomics, STANDARD_PICK_PAYOUT } from "@/lib/analysis/pickemMath";
 import { createParlay } from "@/server/actions/parlays";
+import { entryIntentFor, isRecommended, quoteKey, quoteStatusFor } from "@/lib/analysis/entryIntent";
 import { formatCurrency } from "@/lib/utils/format";
 import { cn } from "@/lib/utils/cn";
 import type { SerializedPick } from "@/lib/dto";
@@ -139,6 +140,9 @@ function SlipCard({
   const [pending, startTransition] = React.useTransition();
   const [multiplier, setMultiplier] = React.useState(String(slip.multiplier));
   const [placedReal, setPlacedReal] = React.useState(false);
+  // The quote this slip was confirmed for, if any. Any change to its legs,
+  // lines, sides or total makes the current key differ, so it reverts to an estimate.
+  const [confirmedKey, setConfirmedKey] = React.useState<string | null>(null);
   const [msg, setMsg] = React.useState<string | null>(null);
   const mult = Number(multiplier) || 0;
   const payout = parlayPayout(defaultStake, mult);
@@ -155,6 +159,9 @@ function SlipCard({
   });
   const kelly = econ.overconfident ? 0 : quarterKelly(mult, econ.modelPAll);
   const source = useBooks ? "books" : "model";
+  const currentKey = quoteKey(slip.legs, mult);
+  const quote = quoteStatusFor(confirmedKey, currentKey);
+  const intent = entryIntentFor({ placedReal, recommended: isRecommended(econ, source) });
   const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
   const evTone =
     econ.verdict === "positive" ? "text-success" : econ.verdict === "negative" ? "text-danger" : "text-warning";
@@ -169,6 +176,8 @@ function SlipCard({
         pickIds: ids,
         date,
         placedReal,
+        quoteStatus: quote,
+        entryIntent: intent,
       });
       // createParlay marks the legs as taken only for a real entry; a simulated
       // slip leaves the "picks I took" scope alone.
@@ -316,12 +325,32 @@ function SlipCard({
       <label className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
         <input
           type="checkbox"
+          checked={quote === "PLATFORM_CONFIRMED"}
+          onChange={(e) => setConfirmedKey(e.target.checked ? currentKey : null)}
+          className="h-3.5 w-3.5 accent-[var(--color-primary)]"
+        />
+        {mult}× is the total Underdog shows for exactly these picks
+        <span className={cn("ml-auto", quote === "PLATFORM_CONFIRMED" ? "text-success" : "text-muted-foreground")}>
+          {quote === "PLATFORM_CONFIRMED" ? "confirmed" : "estimate"}
+        </span>
+      </label>
+
+      <label className="mt-1.5 flex items-center gap-2 text-xs text-muted-foreground">
+        <input
+          type="checkbox"
           checked={placedReal}
           onChange={(e) => setPlacedReal(e.target.checked)}
           className="h-3.5 w-3.5 accent-[var(--color-primary)]"
         />
         I actually placed this slip on Underdog
       </label>
+      <p className="mt-1 text-2xs leading-snug text-muted-foreground">
+        {intent === "SIMULATED"
+          ? "Saves as a simulation: not real money, picks not marked as taken."
+          : intent === "RECOMMENDED"
+            ? "Saves as a real entry the books rate +EV."
+            : "Saves as a real entry for tracking — not a +EV pick by the books' numbers. Every real entry should be recorded."}
+      </p>
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Button asChild size="sm" variant="secondary">

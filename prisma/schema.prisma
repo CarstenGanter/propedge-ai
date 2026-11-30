@@ -204,6 +204,12 @@ model Parlay {
   // payout Underdog actually paid, typed in as confirmedPayout.
   settlementRule  String?
   confirmedPayout Float? // total returned, as confirmed by the operator from Underdog
+  // ESTIMATED (the builder's product of pick payouts) | PLATFORM_CONFIRMED (the
+  // total Underdog showed for exactly these legs, lines and sides). null = unknown (before 2026-11-30).
+  quoteStatus     String?
+  // RECOMMENDED (real, +EV by the books' numbers) | TRACKED_NEGATIVE_EV (real,
+  // not a +EV pick — kept so every real entry is tracked) | SIMULATED. null = unknown.
+  entryIntent     String?
   createdAt       DateTime @default(now())
 
   legs ParlayLeg[]
