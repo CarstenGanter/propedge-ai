@@ -98,6 +98,11 @@ model PropPrediction {
 model Pick {
   // Books' no-vig probability of this side at the line being played (v1.5.0+).
   marketProb         Float?
+  // The probability model's P(this side) before the 0.33–0.70 clip, and whether
+  // the clip moved it (confidenceScore is the clipped value, rounded). A clipped
+  // leg's EV is never computed. Null on picks scored before 2026-11-30.
+  rawProb            Float?
+  probClipped        Boolean?
   id                 String   @id @default(cuid())
   playerPropId       String
   playerProp         PlayerProp @relation(fields: [playerPropId], references: [id], onDelete: Cascade)

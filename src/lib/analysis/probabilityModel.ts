@@ -308,3 +308,27 @@ export function adjustmentsFrom(prop: ScorablePropInput, bundle: ResearchBundle)
   if (status === "questionable" || status === "gtd") out.push(-0.05);
   return out;
 }
+
+/**
+ * What a pick stores about the clip: the raw P(side) and whether the clip
+ * moved it. Null when the probability model did not produce the number.
+ */
+export function clipRecord(a: { modelProbability?: number | null; modelRawProbability?: number | null }): {
+  rawProb: number | null;
+  probClipped: boolean | null;
+} {
+  if (a.modelProbability == null || a.modelRawProbability == null) return { rawProb: null, probClipped: null };
+  return { rawProb: a.modelRawProbability, probClipped: Math.abs(a.modelProbability - a.modelRawProbability) > 1e-9 };
+}
+
+/**
+ * Whether a pick's probability sits on the clip. Picks scored from 2026-11-30
+ * say so (probClipped). Older picks carry only the rounded clipped score, so a
+ * score at either bound is treated as clipped — the conservative reading, since
+ * a clipped leg's EV is refused.
+ */
+export function isClippedPick(p: { probClipped?: boolean | null; confidenceScore: number; scoringProfile?: string }): boolean {
+  if (p.probClipped != null) return p.probClipped;
+  if (p.scoringProfile != null && p.scoringProfile !== "distribution") return false;
+  return p.confidenceScore <= MIN_PROB * 100 || p.confidenceScore >= MAX_PROB * 100;
+}

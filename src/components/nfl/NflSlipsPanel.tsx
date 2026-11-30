@@ -156,8 +156,11 @@ function SlipCard({
   const econ = slipEconomics(mult, legProbs, {
     pIsCalibrated: calibrated || useBooks,
     correlatedPairs: correlatedPairsFor(slip.legs),
+    // On the books' numbers a leg beyond their posted lines is no price; on the
+    // model's, a leg on the 0.33–0.70 clip is none. Either makes EV unpriceable.
+    legPricing: slip.legs.map((l) => (useBooks ? { priced: l.marketPriced } : { clipped: l.probClipped })),
   });
-  const kelly = econ.overconfident ? 0 : quarterKelly(mult, econ.modelPAll);
+  const kelly = econ.overconfident || econ.ev == null ? 0 : quarterKelly(mult, econ.modelPAll);
   const source = useBooks ? "books" : "model";
   const currentKey = quoteKey(slip.legs, mult);
   const quote = quoteStatusFor(confirmedKey, currentKey);
@@ -296,17 +299,23 @@ function SlipCard({
         </span>
 
         <span className="text-muted-foreground">Expected value</span>
-        <span className={cn("font-medium tabular-nums", econ.overconfident ? "text-muted-foreground" : evTone)}>
-          {econ.ev >= 0 ? "+" : ""}
-          {(econ.ev * 100).toFixed(0)}%
-          <span className="ml-1 font-normal text-muted-foreground">
-            {econ.verdict === "positive"
-              ? `— ${source} clear the bar by ${econ.cushion == null ? "" : pct(econ.cushion)}`
-              : econ.verdict === "negative"
-                ? "— below the bar, likely a pass"
-                : "— too close to call"}
+        {econ.ev == null ? (
+          <span className="text-muted-foreground">
+            not priceable — {econ.unpriceableReason}. No EV and no stake.
           </span>
-        </span>
+        ) : (
+          <span className={cn("font-medium tabular-nums", econ.overconfident ? "text-muted-foreground" : evTone)}>
+            {econ.ev >= 0 ? "+" : ""}
+            {(econ.ev * 100).toFixed(0)}%
+            <span className="ml-1 font-normal text-muted-foreground">
+              {econ.verdict === "positive"
+                ? `— ${source} clear the bar by ${econ.cushion == null ? "" : pct(econ.cushion)}`
+                : econ.verdict === "negative"
+                  ? "— below the bar, likely a pass"
+                  : "— too close to call"}
+            </span>
+          </span>
+        )}
       </div>
       {econ.overconfident ? (
         <p className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-warning/25 bg-warning/5 p-2 text-2xs leading-snug text-warning">

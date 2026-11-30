@@ -5,6 +5,7 @@ import { inferOut, propToScorable } from "@/lib/generate";
 import { buildManualLinePrediction } from "@/lib/predictionLog";
 import { buildResearchBundle, resolveProviderContext } from "@/lib/providers";
 import { analyzeProp, SCORING_MODEL_VERSION } from "@/lib/analysis/scoringEngine";
+import { clipRecord } from "@/lib/analysis/probabilityModel";
 import { recommendedStake } from "@/lib/analysis/confidenceModel";
 import { getSettings } from "@/lib/settings";
 import { consensusOf, parseSnapshot, patchSnapshot } from "@/lib/marketSnapshot";
@@ -94,6 +95,7 @@ export async function applyUnderdogLine(
     data: {
       confidenceScore: analysis.confidenceScore,
       marketProb: analysis.marketProbability ?? null,
+      ...clipRecord(analysis),
       edgeScore: analysis.edgeScore,
       riskLevel: analysis.riskLevel,
       recommendedStake: recommendedStake(analysis.riskLevel, settings.defaultStake),

@@ -17,7 +17,8 @@
 
 import { bivariateNormalCdf, normalQuantile } from "./distributions";
 
-export type SlipVerdict = "positive" | "marginal" | "negative";
+/** "unpriceable": some leg has no usable probability, so no EV is computed at all. */
+export type SlipVerdict = "positive" | "marginal" | "negative" | "unpriceable";
 
 /** A known dependency between two legs, by index, as a latent correlation. */
 export interface CorrelatedPair {
@@ -83,8 +84,10 @@ export interface SlipEconomics {
   rawPerLeg: number | null;
   /** How much correlation raised P(all) over the independent product (0 when none). */
   correlationUplift: number;
-  /** Expected profit per unit staked. */
-  ev: number;
+  /** Expected profit per unit staked; null when the slip is unpriceable. */
+  ev: number | null;
+  /** Why no EV was computed (a clipped or extrapolated leg); null when priced. */
+  unpriceableReason: string | null;
   verdict: SlipVerdict;
   /** How far the model's average leg sits above the break-even bar. */
   cushion: number | null;
@@ -169,8 +172,22 @@ export function pickValue(probability: number, payout: number | null | undefined
 export function slipEconomics(
   multiplier: number,
   legProbabilities: number[],
-  opts?: { pIsCalibrated?: boolean; correlatedPairs?: CorrelatedPair[] },
+  opts?: {
+    pIsCalibrated?: boolean;
+    correlatedPairs?: CorrelatedPair[];
+    /**
+     * Per leg, in the same order: whether its probability is usable. A leg
+     * whose model probability sits on the 0.33–0.70 clip, or whose books'
+     * number is extrapolated beyond the lines they posted, is not a price —
+     * the clip floor turned a 16% longshot (Herbert, 2026-11-15) into 33%,
+     * and at 24.75x that read as +190% EV.
+     */
+    legPricing?: { clipped?: boolean; priced?: boolean | null }[];
+  },
 ): SlipEconomics {
+  const unpriced = (opts?.legPricing ?? []).map((l, i) =>
+    l.clipped ? `leg ${i + 1}'s probability is on the clip` : l.priced === false ? `leg ${i + 1} is beyond the lines the books posted` : null,
+  ).filter((x): x is string => x != null);
   const legs = legProbabilities.length;
   const clamped = legProbabilities.map((p) => Math.max(0, Math.min(1, p)));
   const pairs = opts?.correlatedPairs ?? [];
@@ -178,7 +195,8 @@ export function slipEconomics(
   const modelPAll = pairs.length > 0 ? jointHitProbability(clamped, pairs) : independentPAll;
   const be = breakEvenPerLeg(multiplier, legs);
   const valid = Number.isFinite(multiplier) && multiplier > 0 && legs > 0;
-  const ev = valid ? multiplier * modelPAll - 1 : -1;
+  const unpriceable = unpriced.length > 0;
+  const ev = unpriceable ? null : valid ? multiplier * modelPAll - 1 : -1;
   const modelPerLeg = legs > 0 ? Math.pow(modelPAll, 1 / legs) : null;
   const rawPerLeg = legs > 0 ? Math.pow(independentPAll, 1 / legs) : null;
   return {
@@ -190,7 +208,8 @@ export function slipEconomics(
     rawPerLeg,
     correlationUplift: independentPAll > 0 ? modelPAll / independentPAll - 1 : 0,
     ev,
-    verdict: ev > MARGINAL_EV_BAND ? "positive" : ev < -MARGINAL_EV_BAND ? "negative" : "marginal",
+    unpriceableReason: unpriceable ? unpriced.join("; ") : null,
+    verdict: ev == null ? "unpriceable" : ev > MARGINAL_EV_BAND ? "positive" : ev < -MARGINAL_EV_BAND ? "negative" : "marginal",
     cushion: modelPerLeg != null && be != null ? modelPerLeg - be : null,
     pIsCalibrated: opts?.pIsCalibrated ?? false,
     // Judged on the raw legs: correlation lifting P(all) is a real structural

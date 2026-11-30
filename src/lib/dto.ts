@@ -22,6 +22,7 @@ import type {
 import type { PickRecord } from "@/lib/analytics";
 import { consensusOf, parseSnapshot, type LineSource } from "@/lib/marketSnapshot";
 import { readAtLine } from "@/lib/analysis/marketConsensus";
+import { isClippedPick } from "@/lib/analysis/probabilityModel";
 import { bestPrizePicksSide, prizePicksValue, readVenueLine, type LineFlag } from "@/lib/analysis/venues";
 import { marketFeatures, type MarketFeatures } from "@/lib/analysis/marketFeatures";
 import { legDisplay } from "@/lib/legContract";
@@ -101,6 +102,10 @@ export interface SerializedPick {
    * to the probability at the books' own line only when the two lines agree.
    */
   marketProb: number | null;
+  /** The probability model's P(this side) before the clip; null before 2026-11-30 or off the probability model. */
+  rawProb: number | null;
+  /** The confidence sits on the 0.33–0.70 clip: no EV is computed on it. */
+  probClipped: boolean;
   /** Value of the entered Underdog line vs the sharp-market fair value (>0 = soft). */
   underdogEdge: number | null;
   prop: SerializedProp;
@@ -245,6 +250,8 @@ export function serializePick(
         ? pick.entryProb
         : null),
     underdogEdge: computeUnderdogEdge(prop),
+    rawProb: pick.rawProb,
+    probClipped: isClippedPick(pick),
     prop,
   };
 }

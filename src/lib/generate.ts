@@ -3,6 +3,7 @@ import type { PlayerProp, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/client";
 import { getSettings } from "@/lib/settings";
 import { analyzeProp, SCORING_MODEL_VERSION } from "@/lib/analysis/scoringEngine";
+import { clipRecord } from "@/lib/analysis/probabilityModel";
 import { recommendedStake } from "@/lib/analysis/confidenceModel";
 import { buildResearchBundle, resolveProviderContext } from "@/lib/providers";
 import { prewarmMlb } from "@/lib/providers/live/mlbStats";
@@ -55,6 +56,9 @@ export function pickCreateData(
     date: prop.date,
     entryProb,
     marketProb: analysis.marketProbability ?? null,
+    // The raw probability and whether the 0.33–0.70 clip moved it, so a clipped
+    // leg can never be priced at the clip bound.
+    ...clipRecord(analysis),
     confidenceScore: analysis.confidenceScore,
     edgeScore: analysis.edgeScore,
     riskLevel: analysis.riskLevel,

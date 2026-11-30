@@ -92,6 +92,10 @@ export interface SlipCandidate extends ParlayLegInput {
   marketReliable?: boolean | null;
   /** The books' own line, to tell a softer Underdog line from a tougher one. Missing means the same as `line`. */
   booksLine?: number | null;
+  /** The model's probability sits on the 0.33–0.70 clip, so it cannot price the leg. */
+  probClipped?: boolean;
+  /** False when the line played is beyond what the books posted: the books' number is an extrapolation. */
+  marketPriced?: boolean | null;
 }
 
 /**
@@ -151,6 +155,8 @@ export function pickToSlipCandidate(p: SerializedPick): SlipCandidate {
     // An Underdog line beyond what the books posted has no books' price, only an extrapolation.
     marketReliable: p.prop.underdogRead?.priced === false ? false : p.prop.marketReliable,
     booksLine: p.prop.marketLine ?? p.prop.line,
+    probClipped: p.probClipped,
+    marketPriced: p.prop.underdogRead?.priced ?? null,
   };
 }
 
