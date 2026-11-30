@@ -40,7 +40,38 @@ export const NOVEMBER_2026: CreditPlan = {
   ],
 };
 
-const PLANS = [NOVEMBER_2026];
+/**
+ * Approved 2026-11-30 (docs/ROADMAP.md, "December 2026 credit budget"): four
+ * markets a game, closing lines, no alternate ladders, no news trial. Priced
+ * with November's per-slate figures (a Sunday is 4 a game + 10 closing; one
+ * game 9; three games 20), which v2.0.0's smaller boards have run under.
+ */
+export const DECEMBER_2026: CreditPlan = {
+  month: "2026-12",
+  periodStart: new Date("2026-12-01T00:00:00Z"),
+  periodEnd: new Date("2027-01-01T00:00:00Z"),
+  allowance: 500,
+  slates: [
+    { date: "2026-11-30", credits: 5 }, // Monday night's closing lines, bought after the reset
+    { date: "2026-12-03", credits: 9 },
+    { date: "2026-12-06", credits: 58 }, // 12 games
+    { date: "2026-12-07", credits: 9 },
+    { date: "2026-12-10", credits: 9 },
+    { date: "2026-12-13", credits: 62 }, // 13 games
+    { date: "2026-12-14", credits: 9 },
+    { date: "2026-12-17", credits: 9 },
+    { date: "2026-12-19", credits: 15 }, // Saturday, 2 games: 8 fetch + 7 closing
+    { date: "2026-12-20", credits: 58 }, // 12 games
+    { date: "2026-12-21", credits: 9 },
+    { date: "2026-12-24", credits: 9 },
+    { date: "2026-12-25", credits: 20 }, // Christmas, 3 games
+    { date: "2026-12-27", credits: 54 }, // 11 games
+    { date: "2026-12-28", credits: 9 },
+    { date: "2026-12-31", credits: 4 }, // fetch only; its closing lines fall after the reset
+  ],
+};
+
+const PLANS = [NOVEMBER_2026, DECEMBER_2026];
 
 /** The plan whose month holds this slate date, if one was approved. */
 export function planFor(date: string): CreditPlan | null {

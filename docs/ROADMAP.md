@@ -253,6 +253,30 @@ on top of the consensus added noise. From v2.0.0:
 - Applied to 2026-11-15 it would have left one candidate (Tommy Tremble, which hit) and kept the
   Herbert/Moreau 2-pick off the board.
 
+**Books that disagree (2026-11-30).** On 2026-11-29 the only "playable" pick, Xavier Restrepo
+Under 4.5 (read 69.7%), was 52.2% by the book that posted 4.5; Tory Horton's Over 4.5 read 7% where
+it posted at ~45%. Low-volume props get book lines 2-4 apart, each a coin flip at its own line, and
+one curve through them invents a lean. Now: at a line a sportsbook posted, the books' probability is
+those books' own de-vigged price; and when the curve misses some book's own price by more than 10
+points (`BOOK_DISAGREEMENT_LIMIT`; 99th percentile of 2,990 props is 6.8, 9 props exceed 10) the
+price is thin, so the pick can't be green.
+
+## December 2026 credit budget (decided 2026-11-30)
+
+Same shape as November — four markets a game, closing lines — with no alternate ladders and no
+news trial (on hold). Priced with November's per-slate figures; v2.0.0's smaller boards have spent
+less on closing lines (7 on Nov 29, 1 on Nov 23).
+
+| Slate | Games | Plan |
+|---|---|---|
+| Mon Nov 30 closing lines (bought after the reset) | 1 | 5 |
+| Sun Dec 6 / 13 / 20 / 27 | 12 / 13 / 12 / 11 | 58 / 62 / 58 / 54 |
+| 8 single-game nights (Thu 3, Mon 7, Thu 10, Mon 14, Thu 17, Mon 21, Thu 24, Mon 28) | 8 | 9 each |
+| Sat Dec 19 | 2 | 15 |
+| Christmas Dec 25 | 3 | 20 |
+| Thu Dec 31 (fetch only; closing → January) | 1 | 4 |
+| **Total** | **59** | **348 of 500 (cushion 152)** |
+
 ## Results so far
 
 - **Baseline-v0** (model run walk-forward from nflverse game logs, no context): skill vs market
