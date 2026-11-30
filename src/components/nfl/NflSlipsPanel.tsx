@@ -159,6 +159,8 @@ function SlipCard({
     // On the books' numbers a leg beyond their posted lines is no price; on the
     // model's, a leg on the 0.33–0.70 clip is none. Either makes EV unpriceable.
     legPricing: slip.legs.map((l) => (useBooks ? { priced: l.marketPriced } : { clipped: l.probClipped })),
+    // A whole-number line can tie, which voids the leg: EV then runs over win / tie / loss.
+    legPush: useBooks ? slip.legs.map((l) => l.marketPush ?? 0) : undefined,
   });
   const kelly = econ.overconfident || econ.ev == null ? 0 : quarterKelly(mult, econ.modelPAll);
   const source = useBooks ? "books" : "model";

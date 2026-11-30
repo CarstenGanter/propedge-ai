@@ -88,6 +88,10 @@ export interface SlipEconomics {
   ev: number | null;
   /** Why no EV was computed (a clipped or extrapolated leg); null when priced. */
   unpriceableReason: string | null;
+  /** EV came from the win / tie / loss state space (some leg can tie). */
+  pushAware: boolean;
+  /** Chance of a reduced win (a tie, the rest all hit), valued at the stake back since its payout is not computed. */
+  pReducedWin: number;
   verdict: SlipVerdict;
   /** How far the model's average leg sits above the break-even bar. */
   cushion: number | null;
@@ -183,6 +187,12 @@ export function slipEconomics(
      * and at 24.75x that read as +190% EV.
      */
     legPricing?: { clipped?: boolean; priced?: boolean | null }[];
+    /**
+     * Per leg: the chance of a tie at a whole-number line (a void). When any
+     * is above zero, EV comes from slipStateEv over win / tie / loss instead
+     * of multiplier x P(all); legProbabilities are then P(win | graded).
+     */
+    legPush?: number[];
   },
 ): SlipEconomics {
   const unpriced = (opts?.legPricing ?? []).map((l, i) =>
@@ -196,7 +206,12 @@ export function slipEconomics(
   const be = breakEvenPerLeg(multiplier, legs);
   const valid = Number.isFinite(multiplier) && multiplier > 0 && legs > 0;
   const unpriceable = unpriced.length > 0;
-  const ev = unpriceable ? null : valid ? multiplier * modelPAll - 1 : -1;
+  const pushes = opts?.legPush ?? [];
+  const pushAware = pushes.some((x) => x > 1e-9);
+  const state = pushAware
+    ? slipStateEv(multiplier, clamped.map((p, i) => ({ pWin: p * (1 - (pushes[i] ?? 0)), pPush: pushes[i] ?? 0 })))
+    : null;
+  const ev = unpriceable ? null : !valid ? -1 : state ? state.ev : multiplier * modelPAll - 1;
   const modelPerLeg = legs > 0 ? Math.pow(modelPAll, 1 / legs) : null;
   const rawPerLeg = legs > 0 ? Math.pow(independentPAll, 1 / legs) : null;
   return {
@@ -209,6 +224,8 @@ export function slipEconomics(
     correlationUplift: independentPAll > 0 ? modelPAll / independentPAll - 1 : 0,
     ev,
     unpriceableReason: unpriceable ? unpriced.join("; ") : null,
+    pushAware,
+    pReducedWin: state ? state.pReducedWin : 0,
     verdict: ev == null ? "unpriceable" : ev > MARGINAL_EV_BAND ? "positive" : ev < -MARGINAL_EV_BAND ? "negative" : "marginal",
     cushion: modelPerLeg != null && be != null ? modelPerLeg - be : null,
     pIsCalibrated: opts?.pIsCalibrated ?? false,
@@ -399,4 +416,41 @@ export function quarterKelly(multiplier: number, pAll: number): number {
   if (!(b > 0) || !(pAll > 0 && pAll < 1)) return 0;
   const f = (b * pAll - (1 - pAll)) / b;
   return f > 0 ? f / 4 : 0;
+}
+
+/**
+ * Slip EV over every win / tie / loss combination of its legs (independent),
+ * under Underdog's verified rules: a tie removes the leg; fewer than 2 legs
+ * left refunds; a loss among the rest loses; all hit with none removed pays
+ * the multiplier. All hit after a removal pays a reduced tier this does not
+ * compute (it waits for the payout Underdog shows): that mass is reported as
+ * pReducedWin and valued at the stake returned, so `ev` is exact only when
+ * pReducedWin is 0. With no ties possible it equals multiplier x P(all) - 1.
+ */
+export function slipStateEv(
+  multiplier: number,
+  legs: { pWin: number; pPush: number }[],
+): { ev: number; pAllWin: number; pRefund: number; pReducedWin: number; pLoss: number; exact: boolean } {
+  let pAllWin = 0;
+  let pRefund = 0;
+  let pReducedWin = 0;
+  let pLoss = 0;
+  const walk = (i: number, p: number, active: number, lost: boolean, removed: number) => {
+    if (p === 0) return;
+    if (i === legs.length) {
+      if (active < 2) pRefund += p;
+      else if (lost) pLoss += p;
+      else if (removed === 0) pAllWin += p;
+      else pReducedWin += p;
+      return;
+    }
+    const { pWin, pPush } = legs[i];
+    const pL = Math.max(0, 1 - pWin - pPush);
+    walk(i + 1, p * pWin, active + 1, lost, removed);
+    walk(i + 1, p * pPush, active, lost, removed + 1);
+    walk(i + 1, p * pL, active + 1, true, removed);
+  };
+  walk(0, 1, 0, false, 0);
+  const ev = pAllWin * (multiplier - 1) + pLoss * -1 + (pRefund + pReducedWin) * 0;
+  return { ev, pAllWin, pRefund, pReducedWin, pLoss, exact: pReducedWin < 1e-12 };
 }

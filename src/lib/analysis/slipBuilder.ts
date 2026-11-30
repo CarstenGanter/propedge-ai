@@ -96,6 +96,8 @@ export interface SlipCandidate extends ParlayLegInput {
   probClipped?: boolean;
   /** False when the line played is beyond what the books posted: the books' number is an extrapolation. */
   marketPriced?: boolean | null;
+  /** The books' chance of a tie (a void) at the line played; 0 at a half-point line. */
+  marketPush?: number;
 }
 
 /**
@@ -157,6 +159,7 @@ export function pickToSlipCandidate(p: SerializedPick): SlipCandidate {
     booksLine: p.prop.marketLine ?? p.prop.line,
     probClipped: p.probClipped,
     marketPriced: p.prop.underdogRead?.priced ?? null,
+    marketPush: p.prop.underdogRead?.pPush ?? 0,
   };
 }
 

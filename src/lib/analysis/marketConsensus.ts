@@ -565,18 +565,43 @@ function curveProbOver(m: ConsensusModel, line: number): number {
   return atReference + trust * (raw - atReference);
 }
 
+/** A pick's three outcomes at one line: win, tie (graded as a void), loss. They sum to 1. */
+export interface SideOutcome {
+  pWin: number;
+  /** Lands exactly on a whole-number line of a count prop: the leg is voided (Underdog) or refunded. */
+  pPush: number;
+  pLoss: number;
+  /** P(win | the leg is graded) = pWin / (pWin + pLoss): the price a pick'em payout is judged against. */
+  pWinGivenNoPush: number;
+}
+
 /**
- * The consensus probability that `dir` wins at `line`. At a whole-number line
- * on a count prop a tie is refunded, so the probability is conditional on no
- * tie — the chance the pick wins given it is graded.
+ * The consensus outcome for `dir` at `line`. At a line the books posted, their
+ * two-way price is already conditional on no tie (a tie refunds there too), so
+ * it is pWinGivenNoPush and the tie mass comes from the distribution. Off a
+ * posted line the curve's P(over) excludes the tie, and the under takes the rest.
+ */
+export function consensusSideOutcome(m: ConsensusModel, line: number, dir: Direction): SideOutcome {
+  const read = readAtLine(m, line);
+  const pPush = probPush(specOf(m), m.mean, line);
+  let overCond: number;
+  if (read.source === "EXACT_LINE") overCond = read.pOver;
+  else {
+    const over = read.pOver;
+    const under = Math.max(0, 1 - over - pPush);
+    overCond = over + under > 0 ? over / (over + under) : 0.5;
+  }
+  const winCond = dir === "OVER" ? overCond : 1 - overCond;
+  const graded = 1 - pPush;
+  return { pWin: winCond * graded, pPush, pLoss: (1 - winCond) * graded, pWinGivenNoPush: winCond };
+}
+
+/**
+ * The consensus probability that `dir` wins at `line`, given it is graded (a
+ * tie at a whole-number line on a count prop is a void, not a result).
  */
 export function consensusSideProb(m: ConsensusModel, line: number, dir: Direction): number {
-  const over = consensusProbOver(m, line);
-  const push = probPush(specOf(m), m.mean, line);
-  const under = Math.max(0, 1 - over - push);
-  const decided = over + under;
-  if (decided <= 0) return 0.5;
-  return (dir === "OVER" ? over : under) / decided;
+  return consensusSideOutcome(m, line, dir).pWinGivenNoPush;
 }
 
 export interface HeldOut {

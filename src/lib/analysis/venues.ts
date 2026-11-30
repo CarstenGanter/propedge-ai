@@ -1,5 +1,5 @@
 import type { Direction } from "@/types";
-import { consensusSideProb, pricedAt, readAtLine, type ConsensusModel, type LineReadSource } from "./marketConsensus";
+import { consensusSideOutcome, consensusSideProb, pricedAt, readAtLine, type ConsensusModel, type LineReadSource } from "./marketConsensus";
 import { PRIZEPICKS_LEG_BAR, STANDARD_PICK_PAYOUT } from "./pickemMath";
 import type { LineSource } from "@/lib/marketSnapshot";
 
@@ -84,6 +84,8 @@ export interface VenueRead {
   source: LineReadSource;
   /** Pricing groups that posted exactly this line (0 for a curve read). */
   exactLineGroups: number;
+  /** P(the stat lands exactly on the line): nonzero only on a whole-number line of a count prop, where the leg is voided. */
+  pPush: number;
 }
 
 export function readVenueLine(m: ConsensusModel, venueLine: number, dir: Direction): VenueRead {
@@ -93,6 +95,7 @@ export function readVenueLine(m: ConsensusModel, venueLine: number, dir: Directi
   const priced = pricedAt(m, venueLine);
   const lineRead = readAtLine(m, venueLine);
   return {
+    pPush: consensusSideOutcome(m, venueLine, dir).pPush,
     reliable: lineRead.reliable,
     source: lineRead.source,
     exactLineGroups: lineRead.exactLineGroups,

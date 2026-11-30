@@ -53,7 +53,8 @@ export interface SerializedProp {
   marketReliable: boolean | null;
   /** The Underdog line read against the books' consensus, when both exist. */
   /** `priced` is false when Underdog's line is beyond what the books posted — the probability is extrapolated. */
-  underdogRead: { flag: LineFlag; lineGap: number; probAtLine: number; priced: boolean } | null;
+  /** probAtLine is P(win | graded); pPush is the chance of a tie (a void) at a whole-number line. */
+  underdogRead: { flag: LineFlag; lineGap: number; probAtLine: number; priced: boolean; pPush: number } | null;
   /** PrizePicks' line and the side the books favour at it (its multiplier is the same either way). */
   prizePicks: { line: number; direction: Direction; prob: number; value: number; priced: boolean; gapSigma: number | null } | null;
   /** Venue gap, book-group dispersion and quote age, from the stored quotes. Features only. */
@@ -165,7 +166,7 @@ export function serializeProp(p: PlayerProp): SerializedProp {
     underdogLineSource: snap?.underdogLineSource ?? (p.underdogLine != null ? "manual" : null),
     // At the line actually played, on that line's own evidence.
     marketReliable: ud ? ud.reliable : consensus ? readAtLine(consensus, p.line).reliable : null,
-    underdogRead: ud ? { flag: ud.flag, lineGap: ud.lineGap, probAtLine: ud.probAtVenue, priced: ud.priced } : null,
+    underdogRead: ud ? { flag: ud.flag, lineGap: ud.lineGap, probAtLine: ud.probAtVenue, priced: ud.priced, pPush: ud.pPush } : null,
     prizePicks: pp && ppLine != null && consensus
       ? {
           line: ppLine,
