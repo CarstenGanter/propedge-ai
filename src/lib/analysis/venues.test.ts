@@ -42,11 +42,13 @@ describe("reading venue lines (real feed)", () => {
   const props = normalizeEvent(ev as never, "americanfootball_nfl", "NFL");
   const metcalf = props.find((p) => p.playerName === "DK Metcalf" && p.propType === "Receiving Yards")!;
 
-  it("sees PrizePicks' 41.5 on Metcalf as a softer Over than the books' line", () => {
+  it("reads PrizePicks' 41.5 on Metcalf at the price of the books that posted 41.5, not the curve", () => {
+    // FanDuel and BetRivers posted 41.5 at about a coin flip; the curve through every book read ~55%.
     const read = readVenueLine(metcalf.consensus!, 41.5, "OVER");
     expect(read.lineGap).toBeLessThan(0);
-    expect(read.flag).toBe("soft");
-    expect(read.probAtVenue).toBeGreaterThan(read.probAtReference);
+    expect(read.probAtVenue).toBeGreaterThan(0.48);
+    expect(read.probAtVenue).toBeLessThan(0.52);
+    expect(read.flag).toBe("none");
   });
 
   it("picks the side the books favour at PrizePicks' line", () => {

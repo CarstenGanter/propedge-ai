@@ -183,8 +183,8 @@ describe("line-shift trust", () => {
     const spec = { propType: m.propType, sigma: m.sigma, df: m.df };
     const rawGain = probOver(spec, m.mean, 9.5) - probOver(spec, m.mean, 10.5);
     const gain = consensusProbOver(m, 9.5) - consensusProbOver(m, 10.5);
-    expect(gain).toBeCloseTo(LINE_SHIFT_TRUST["Rushing Yards"] * rawGain, 9);
-    // The books' own line is untouched.
+    // The books' own line reads their posted price, within 1e-5 of the curve here.
+    expect(gain).toBeCloseTo(LINE_SHIFT_TRUST["Rushing Yards"] * rawGain, 4);
     expect(consensusProbOver(m, 10.5)).toBeCloseTo(m.pOverAtReference, 9);
   });
 
@@ -200,7 +200,7 @@ describe("line-shift trust", () => {
     const prod = buildConsensus("Receiving Yards", quotes).model!;
     const spec = { propType: prod.propType, sigma: prod.sigma, df: prod.df };
     const raw = probOver(spec, prod.mean, 20.5) - probOver(spec, prod.mean, 10.5);
-    expect(consensusProbOver(prod, 20.5) - consensusProbOver(prod, 10.5)).toBeCloseTo(LINE_SHIFT_TRUST["Receiving Yards"] * raw, 9);
+    expect(consensusProbOver(prod, 20.5) - consensusProbOver(prod, 10.5)).toBeCloseTo(LINE_SHIFT_TRUST["Receiving Yards"] * raw, 4);
     const fit = buildConsensus("Receiving Yards", quotes, { spread: FITTED_SPREAD }).model!;
     const { a, b } = LADDER_FIT_PARAMS["Receiving Yards"];
     expect(fit.sigma).toBeCloseTo(a + b * 10.5, 9);
@@ -210,5 +210,43 @@ describe("line-shift trust", () => {
   it("leaves count props alone", async () => {
     const { LINE_SHIFT_TRUST } = await import("./marketConsensus");
     expect(LINE_SHIFT_TRUST["Receptions"]).toBeUndefined();
+  });
+});
+
+describe("books that disagree on the line — Tory Horton, 2026-11-29", () => {
+  // The real quotes: three books at 0.5, one at 1.5, three at 3.5-4.5, each near a coin flip at its own line.
+  const horton = [
+    { book: "draftkings", line: 0.5, over: -105, under: -119 },
+    { book: "fanduel", line: 3.5, over: 108, under: -138 },
+    { book: "betrivers", line: 1.5, over: -114, under: -117 },
+    { book: "betonlineag", line: 3.5, over: 107, under: -139 },
+    { book: "espnbet", line: 4.5, over: 110, under: -140 },
+    { book: "hardrockbet", line: 0.5, over: -105, under: -125 },
+    { book: "bovada", line: 0.5, over: -110, under: -120 },
+  ];
+
+  it("reads a posted line at the books' own price, not the curve (which said 7%)", async () => {
+    const { devig } = await import("./marketConsensus");
+    const m = buildConsensus("Receiving Yards", horton).model!;
+    expect(consensusProbOver(m, 4.5)).toBeCloseTo(devig(110, -140), 9); // ESPN BET's 4.5: ~44.5%
+  });
+
+  it("flags the price thin when the curve can't match the books' own prices", async () => {
+    const { BOOK_DISAGREEMENT_LIMIT } = await import("./marketConsensus");
+    const m = buildConsensus("Receiving Yards", horton).model!;
+    expect(m.groups).toBeGreaterThanOrEqual(3);
+    expect(m.bookDisagreement!).toBeGreaterThan(BOOK_DISAGREEMENT_LIMIT);
+    expect(m.reliable).toBe(false);
+  });
+
+  it("stays reliable when the books agree", () => {
+    const m = buildConsensus("Receiving Yards", [
+      { book: "fanduel", line: 44.5, over: -112, under: -112 },
+      { book: "draftkings", line: 44.5, over: -110, under: -114 },
+      { book: "betmgm", line: 43.5, over: -115, under: -115 },
+      { book: "betonlineag", line: 44.5, over: -114, under: -114 },
+    ]).model!;
+    expect(m.bookDisagreement!).toBeLessThan(0.05);
+    expect(m.reliable).toBe(true);
   });
 });

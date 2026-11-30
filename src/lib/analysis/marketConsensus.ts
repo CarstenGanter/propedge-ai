@@ -68,6 +68,15 @@ export interface ConsensusModel {
    * Null: trust the distribution fully.
    */
   lineShiftTrust?: number | null;
+  /**
+   * Each line a used sportsbook posted, with those books' own de-vigged
+   * P(over) there (weighted as the consensus weights them). At a posted line
+   * this is the price; the fitted curve only fills in the lines between.
+   * Absent on older stored models.
+   */
+  postedOver?: { line: number; pOver: number }[];
+  /** Largest gap, in probability, between the curve and a used book's own price at its own line. */
+  bookDisagreement?: number;
 }
 
 /**
@@ -115,6 +124,18 @@ export interface ConsensusSpread {
 
 /** Fewer independent pricing sources than this and the price is flagged as thin. */
 export const RELIABLE_MIN_GROUPS = 3;
+
+/**
+ * Past this gap between the consensus curve and some book's own price at its
+ * own line, the books disagree about where the line is and one curve can't
+ * represent them: the price is flagged as thin. Set 2026-11-30 from 2,990
+ * stored props: the largest gap per prop is 1.9 pts at the median, 6.8 at the
+ * 99th percentile, and above 10 on 9 props — all low-volume props with book
+ * lines 2-4 apart. Two were 2026-11-29's Tory Horton (Over 4.5 read 7% where
+ * the books posting 4.5 said 45%) and Xavier Restrepo (Under 4.5 read 69.7%,
+ * 52.2% by the book posting 4.5), the only "green" pick that weekend.
+ */
+export const BOOK_DISAGREEMENT_LIMIT = 0.1;
 
 /**
  * A quote this much older than the freshest one in the same fetch counts half
@@ -286,24 +307,40 @@ export function buildConsensus(
     : used.reduce((a, q) => a + q.impliedMean!, 0) / used.length;
   const referenceLine = weightedMedian(used.map((q) => ({ value: q.line, weight: q.weight || 1 })));
   const groups = new Set(used.map((q) => profileFor(q.book).group)).size;
+  // The books' own price at each line they posted, weighted as above.
+  const byLine = new Map<number, { w: number; s: number }>();
+  for (const q of used) {
+    const w = q.weight > 0 ? q.weight : 1;
+    const e = byLine.get(q.line) ?? { w: 0, s: 0 };
+    byLine.set(q.line, { w: e.w + w, s: e.s + w * q.pOver! });
+  }
+  const postedOver = [...byLine.entries()].sort((a, b) => a[0] - b[0]).map(([line, e]) => ({ line, pOver: e.s / e.w }));
+  const model: ConsensusModel = {
+    propType,
+    mean,
+    sigma: spec.sigma,
+    df: spec.df,
+    referenceLine,
+    fairLine: medianOf(spec, mean),
+    pOverAtReference: postedOver.find((x) => x.line === referenceLine)?.pOver ?? probOver(spec, mean, referenceLine),
+    groups,
+    reliable: groups >= RELIABLE_MIN_GROUPS,
+    minLine: Math.min(...used.map((q) => q.line)),
+    maxLine: Math.max(...used.map((q) => q.line)),
+    ...(opts.spread
+      ? { lineShiftTrust: opts.spread.lineShiftTrust(propType) }
+      : fitted
+        ? { lineShiftTrust: null }
+        : {}),
+  };
+  // How far the curve sits from each book's own price: books that disagree on the line can't be one curve.
+  const bookDisagreement = Math.max(...used.map((q) => Math.abs(curveProbOver(model, q.line) - q.pOver!)));
   return {
     model: {
-      propType,
-      mean,
-      sigma: spec.sigma,
-      df: spec.df,
-      referenceLine,
-      fairLine: medianOf(spec, mean),
-      pOverAtReference: probOver(spec, mean, referenceLine),
-      groups,
-      reliable: groups >= RELIABLE_MIN_GROUPS,
-      minLine: Math.min(...used.map((q) => q.line)),
-      maxLine: Math.max(...used.map((q) => q.line)),
-      ...(opts.spread
-        ? { lineShiftTrust: opts.spread.lineShiftTrust(propType) }
-        : fitted
-          ? { lineShiftTrust: null }
-          : {}),
+      ...model,
+      postedOver,
+      bookDisagreement,
+      reliable: model.reliable && bookDisagreement <= BOOK_DISAGREEMENT_LIMIT,
     },
     quotes,
   };
@@ -353,8 +390,17 @@ export const LINE_SHIFT_TRUST: Record<string, number> = {
   "Rush+Rec Yards": 0.7,
 };
 
-/** The consensus P(outcome > line), at any line. */
+/**
+ * The consensus P(outcome > line), at any line: the books' own price where a
+ * sportsbook posted that line, the fitted curve between posted lines.
+ */
 export function consensusProbOver(m: ConsensusModel, line: number): number {
+  const posted = m.postedOver?.find((x) => x.line === line);
+  return posted ? posted.pOver : curveProbOver(m, line);
+}
+
+/** The fitted curve's P(outcome > line), damped by LINE_SHIFT_TRUST away from the reference line. */
+function curveProbOver(m: ConsensusModel, line: number): number {
   const spec = specOf(m);
   const raw = probOver(spec, m.mean, line);
   const trust = m.lineShiftTrust !== undefined ? m.lineShiftTrust : LINE_SHIFT_TRUST[m.propType];
