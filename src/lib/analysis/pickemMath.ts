@@ -11,9 +11,20 @@
  * worth trusting. The expected value additionally depends on the per-leg
  * probability, which today comes from a confidence score that is not a
  * calibrated probability — so EV is directional guidance for choosing between
- * slips, not a promised return. `pIsCalibrated` carries that caveat in the type
- * rather than leaving it to a comment.
+ * slips, not a promised return. Each leg's ProbabilitySource carries that
+ * caveat in the type rather than leaving it to a comment.
  */
+
+/**
+ * Where a leg's probability came from. This is provenance, not a claim of
+ * calibration: none of these has been shown calibrated against outcomes.
+ *  - EXACT_LINE_CONSENSUS: the books' own de-vigged price at a line they posted.
+ *  - CURVE_TRANSLATED: the books' consensus read at a line they did not post.
+ *  - MODEL_BLENDED: the probability model (player sample, possibly blended with the market).
+ * Only an all-exact-line slip is exempt from the plausibility ceiling: those
+ * numbers are the market's prices, not the app's estimate of an edge.
+ */
+export type ProbabilitySource = "EXACT_LINE_CONSENSUS" | "CURVE_TRANSLATED" | "MODEL_BLENDED";
 
 import { bivariateNormalCdf, normalQuantile } from "./distributions";
 
@@ -95,7 +106,10 @@ export interface SlipEconomics {
   verdict: SlipVerdict;
   /** How far the model's average leg sits above the break-even bar. */
   cushion: number | null;
-  pIsCalibrated: boolean;
+  /** Each leg's source, in order (MODEL_BLENDED when not given). */
+  probabilitySources: ProbabilitySource[];
+  /** Every leg is a market price at a line the books posted. Not a calibration claim. */
+  allExactLine: boolean;
   /** The per-leg estimate exceeds what prop markets plausibly allow. */
   overconfident: boolean;
 }
@@ -177,7 +191,8 @@ export function slipEconomics(
   multiplier: number,
   legProbabilities: number[],
   opts?: {
-    pIsCalibrated?: boolean;
+    /** Per leg, in order. Missing legs count as MODEL_BLENDED. */
+    legSources?: ProbabilitySource[];
     correlatedPairs?: CorrelatedPair[];
     /**
      * Per leg, in the same order: whether its probability is usable. A leg
@@ -205,6 +220,8 @@ export function slipEconomics(
   const modelPAll = pairs.length > 0 ? jointHitProbability(clamped, pairs) : independentPAll;
   const be = breakEvenPerLeg(multiplier, legs);
   const valid = Number.isFinite(multiplier) && multiplier > 0 && legs > 0;
+  const sources: ProbabilitySource[] = legProbabilities.map((_, i) => opts?.legSources?.[i] ?? "MODEL_BLENDED");
+  const allExactLine = sources.length > 0 && sources.every((s) => s === "EXACT_LINE_CONSENSUS");
   const unpriceable = unpriced.length > 0;
   const pushes = opts?.legPush ?? [];
   const pushAware = pushes.some((x) => x > 1e-9);
@@ -228,11 +245,13 @@ export function slipEconomics(
     pReducedWin: state ? state.pReducedWin : 0,
     verdict: ev == null ? "unpriceable" : ev > MARGINAL_EV_BAND ? "positive" : ev < -MARGINAL_EV_BAND ? "negative" : "marginal",
     cushion: modelPerLeg != null && be != null ? modelPerLeg - be : null,
-    pIsCalibrated: opts?.pIsCalibrated ?? false,
+    probabilitySources: sources,
+    allExactLine,
     // Judged on the raw legs: correlation lifting P(all) is a real structural
-    // gain, not the model claiming an implausible edge on any single prop.
-    overconfident:
-      !(opts?.pIsCalibrated ?? false) && rawPerLeg != null && rawPerLeg > PLAUSIBLE_PER_LEG_CEILING,
+    // gain, not the model claiming an implausible edge on any single prop. A
+    // curve translation or the model is held to the ceiling; only the books'
+    // own exact-line prices are not.
+    overconfident: !allExactLine && rawPerLeg != null && rawPerLeg > PLAUSIBLE_PER_LEG_CEILING,
   };
 }
 

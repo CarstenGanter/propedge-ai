@@ -3,6 +3,7 @@ import {
   buildSuggestedSlips,
   correlatedPairsFor,
   pickToSlipCandidate,
+  sharedExposure,
   stackRho,
   whyLineFor,
   QB_STACK_RHO,
@@ -367,5 +368,18 @@ describe("pickToSlipCandidate / whyLineFor", () => {
     const c = pickToSlipCandidate(beyond);
     expect(c.marketReliable).toBe(false);
     expect(buildSuggestedSlips([c, { ...c, pickId: "p2", playerName: "Other", gameKey: "other" }], [2])).toHaveLength(0);
+  });
+});
+
+describe("sharedExposure", () => {
+  it("names players and games that appear in more than one suggested slip", () => {
+    const leg = (playerName: string, gameKey: string) => ({ playerName, gameKey });
+    const r = sharedExposure([
+      { size: 2, legs: [leg("Kimani Vidal", "g1"), leg("Drew Sample", "g2")] },
+      { size: 3, legs: [leg("kimani vidal ", "g1"), leg("Tory Horton", "g3"), leg("Other", "g4")] },
+    ]);
+    expect(r.players).toEqual([{ name: "Kimani Vidal", slips: [2, 3] }]);
+    expect(r.games).toEqual([{ gameKey: "g1", slips: [2, 3] }]);
+    expect(sharedExposure([{ size: 2, legs: [leg("A", "g1"), leg("B", "g2")] }])).toEqual({ players: [], games: [] });
   });
 });

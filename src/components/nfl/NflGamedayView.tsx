@@ -193,7 +193,6 @@ export function NflGamedayView({ data }: { data: NflGamedayData }) {
               picks={allPicks}
               date={data.date}
               defaultStake={s.defaultStake}
-              calibrated={s.profile === "distribution"}
             />
           </div>
         </div>

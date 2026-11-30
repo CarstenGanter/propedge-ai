@@ -10,12 +10,13 @@ import { ConfidenceBadge, RiskBadge } from "@/components/badges";
 import {
   buildSuggestedSlips,
   correlatedPairsFor,
+  sharedExposure,
   pickToSlipCandidate,
   type SlipBasis,
   type SuggestedSlip,
 } from "@/lib/analysis/slipBuilder";
 import { parlayPayout } from "@/lib/analysis/parlayCorrelation";
-import { quarterKelly, slipEconomics, STANDARD_PICK_PAYOUT } from "@/lib/analysis/pickemMath";
+import { quarterKelly, slipEconomics, STANDARD_PICK_PAYOUT, type ProbabilitySource } from "@/lib/analysis/pickemMath";
 import { createParlay } from "@/server/actions/parlays";
 import { entryIntentFor, isRecommended, quoteKey, quoteStatusFor } from "@/lib/analysis/entryIntent";
 import { formatCurrency } from "@/lib/utils/format";
@@ -26,13 +27,10 @@ export function NflSlipsPanel({
   picks,
   date,
   defaultStake,
-  calibrated = false,
 }: {
   picks: SerializedPick[];
   date: string;
   defaultStake: number;
-  /** True when picks were scored by the probability model, so EV is meaningful. */
-  calibrated?: boolean;
 }) {
   const pendingPicks = picks.filter((p) => p.status === "pending");
   // Offer every size the board can fill and let the economics rank them, rather
@@ -81,6 +79,7 @@ export function NflSlipsPanel({
             — picks it rated 8+ points above the market won 3 of 8. Treat these as the model&apos;s opinion, not an edge.
           </p>
         )}
+        {slips.length > 1 && <ExposureNote slips={slips} />}
         {slips.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             {pendingPicks.length < 2
@@ -91,7 +90,7 @@ export function NflSlipsPanel({
           </p>
         ) : (
           slips.map((slip) => (
-            <SlipCard key={slip.size} slip={slip} date={date} defaultStake={defaultStake} calibrated={calibrated} basis={basis} />
+            <SlipCard key={slip.size} slip={slip} date={date} defaultStake={defaultStake} basis={basis} />
           ))
         )}
       </CardContent>
@@ -127,13 +126,11 @@ function SlipCard({
   slip,
   date,
   defaultStake,
-  calibrated,
   basis,
 }: {
   slip: SuggestedSlip;
   date: string;
   defaultStake: number;
-  calibrated: boolean;
   basis: SlipBasis;
 }) {
   const router = useRouter();
@@ -154,7 +151,10 @@ function SlipCard({
   const useBooks = basis === "market" && slip.legs.every((l) => l.marketProb != null);
   const legProbs = slip.legs.map((l) => (useBooks ? (l.marketProb as number) : l.confidenceScore / 100));
   const econ = slipEconomics(mult, legProbs, {
-    pIsCalibrated: calibrated || useBooks,
+    // Where each leg's number came from — provenance, not calibration.
+    legSources: slip.legs.map((l): ProbabilitySource =>
+      !useBooks ? "MODEL_BLENDED" : l.marketSource === "EXACT_LINE" ? "EXACT_LINE_CONSENSUS" : "CURVE_TRANSLATED",
+    ),
     correlatedPairs: correlatedPairsFor(slip.legs),
     // On the books' numbers a leg beyond their posted lines is no price; on the
     // model's, a leg on the 0.33–0.70 clip is none. Either makes EV unpriceable.
@@ -162,7 +162,9 @@ function SlipCard({
     // A whole-number line can tie, which voids the leg: EV then runs over win / tie / loss.
     legPush: useBooks ? slip.legs.map((l) => l.marketPush ?? 0) : undefined,
   });
-  const kelly = econ.overconfident || econ.ev == null ? 0 : quarterKelly(mult, econ.modelPAll);
+  // A stake suggestion only on the books' own prices at posted lines: Kelly
+  // sizes from the probability, and nothing else here has earned that trust.
+  const kelly = econ.overconfident || econ.ev == null || !econ.allExactLine ? 0 : quarterKelly(mult, econ.modelPAll);
   const source = useBooks ? "books" : "model";
   const currentKey = quoteKey(slip.legs, mult);
   const quote = quoteStatusFor(confirmedKey, currentKey);
@@ -296,7 +298,11 @@ function SlipCard({
               <span className="text-muted-foreground">(¼ Kelly — full Kelly assumes the probabilities are exact)</span>
             </>
           ) : (
-            <span className="text-muted-foreground">no stake — no edge by the {source}&apos;s numbers</span>
+            <span className="text-muted-foreground">
+              {econ.ev != null && econ.verdict === "positive" && !econ.allExactLine
+                ? "no stake suggested — not every leg is the books' own price at a line they posted"
+                : `no stake — no edge by the ${source}'s numbers`}
+            </span>
           )}
         </span>
 
@@ -328,8 +334,13 @@ function SlipCard({
         </p>
       ) : (
         <p className="mt-1.5 text-2xs leading-snug text-muted-foreground">
-          Break-even is exact. Expected value leans on confidence as a probability, which is not yet
-          calibrated, so use it to choose between slips rather than as a promised return.
+          Break-even is exact. The probabilities are{" "}
+          {econ.allExactLine
+            ? "the books' own prices at the lines played"
+            : econ.probabilitySources.includes("MODEL_BLENDED")
+              ? "the model's, which have scored worse than the books'"
+              : "the books' consensus translated to lines they did not all post"}
+          ; none has been shown calibrated against results, so use EV to choose between slips, not as a promised return.
         </p>
       )}
 
@@ -373,5 +384,22 @@ function SlipCard({
       </div>
       {msg && <p className="mt-2 text-xs text-muted-foreground">{msg}</p>}
     </div>
+  );
+}
+
+/**
+ * The suggested slips are alternatives built from one board. Entering more
+ * than one stacks the same legs, so one miss loses several slips.
+ */
+function ExposureNote({ slips }: { slips: SuggestedSlip[] }) {
+  const { players, games } = sharedExposure(slips);
+  if (players.length === 0 && games.length === 0) return null;
+  return (
+    <p className="flex items-start gap-1.5 rounded-lg border border-border/60 bg-muted/20 p-2 text-2xs leading-snug text-muted-foreground">
+      <Info className="mt-0.5 h-3 w-3 shrink-0" />
+      These slips share legs: {players.slice(0, 6).map((p) => `${p.name} (${p.slips.join(", ")}-leg)`).join(", ")}
+      {players.length > 6 ? ` and ${players.length - 6} more` : ""}. Entering several stacks the same outcome — one miss loses each slip it is in.
+      {games.length > 0 && ` ${games.length} game${games.length === 1 ? " appears" : "s appear"} in more than one slip.`}
+    </p>
   );
 }

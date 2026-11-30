@@ -90,9 +90,11 @@ describe("slipEconomics", () => {
     expect(e.modelPerLeg).toBeCloseTo(Math.pow(0.21, 1 / 3), 9);
   });
 
-  it("flags that the probability is not calibrated unless told otherwise", () => {
-    expect(slipEconomics(6, [0.6, 0.6]).pIsCalibrated).toBe(false);
-    expect(slipEconomics(6, [0.6, 0.6], { pIsCalibrated: true }).pIsCalibrated).toBe(true);
+  it("records each leg's probability source, model-blended unless told otherwise", () => {
+    expect(slipEconomics(6, [0.6, 0.6]).probabilitySources).toEqual(["MODEL_BLENDED", "MODEL_BLENDED"]);
+    const e = slipEconomics(6, [0.6, 0.6], { legSources: ["EXACT_LINE_CONSENSUS", "CURVE_TRANSLATED"] });
+    expect(e.probabilitySources).toEqual(["EXACT_LINE_CONSENSUS", "CURVE_TRANSLATED"]);
+    expect(e.allExactLine).toBe(false);
   });
 
   it("marks an implausible per-leg edge as overconfident", () => {
@@ -102,8 +104,10 @@ describe("slipEconomics", () => {
     expect(slipEconomics(6, [0.58, 0.58, 0.58]).overconfident).toBe(false);
   });
 
-  it("stops flagging overconfidence once the probability is calibrated", () => {
-    expect(slipEconomics(6, [0.66, 0.66], { pIsCalibrated: true }).overconfident).toBe(false);
+  it("waives the ceiling only for the books' own exact-line prices, never for a curve translation or the model", () => {
+    expect(slipEconomics(6, [0.66, 0.66], { legSources: ["EXACT_LINE_CONSENSUS", "EXACT_LINE_CONSENSUS"] }).overconfident).toBe(false);
+    expect(slipEconomics(6, [0.66, 0.66], { legSources: ["EXACT_LINE_CONSENSUS", "CURVE_TRANSLATED"] }).overconfident).toBe(true);
+    expect(slipEconomics(6, [0.66, 0.66], { legSources: ["MODEL_BLENDED", "MODEL_BLENDED"] }).overconfident).toBe(true);
   });
 
   it("degrades safely on a zero or missing multiplier", () => {

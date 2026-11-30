@@ -98,6 +98,8 @@ export interface SlipCandidate extends ParlayLegInput {
   marketPriced?: boolean | null;
   /** The books' chance of a tie (a void) at the line played; 0 at a half-point line. */
   marketPush?: number;
+  /** Whether the books' number is their own price at the line played or a curve translation. */
+  marketSource?: "EXACT_LINE" | "CURVE" | null;
 }
 
 /**
@@ -160,6 +162,7 @@ export function pickToSlipCandidate(p: SerializedPick): SlipCandidate {
     probClipped: p.probClipped,
     marketPriced: p.prop.underdogRead?.priced ?? null,
     marketPush: p.prop.underdogRead?.pPush ?? 0,
+    marketSource: p.prop.marketSource,
   };
 }
 
@@ -336,4 +339,30 @@ function flagsFor(legs: SlipCandidate[]): SlipFlag[] {
     }
   }
   return flags;
+}
+
+/**
+ * Players and games that appear in more than one suggested slip. The slips
+ * are alternatives built from one board; entering several of them stacks the
+ * same outcome, so a loss on a shared leg loses every slip it is in.
+ */
+export function sharedExposure(slips: { size: number; legs: { playerName: string; gameKey: string }[] }[]): {
+  players: { name: string; slips: number[] }[];
+  games: { gameKey: string; slips: number[] }[];
+} {
+  const players = new Map<string, { name: string; slips: Set<number> }>();
+  const games = new Map<string, Set<number>>();
+  for (const s of slips) {
+    for (const l of s.legs) {
+      const k = l.playerName.trim().toLowerCase();
+      const e = players.get(k) ?? { name: l.playerName, slips: new Set<number>() };
+      e.slips.add(s.size);
+      players.set(k, e);
+      games.set(l.gameKey, (games.get(l.gameKey) ?? new Set<number>()).add(s.size));
+    }
+  }
+  return {
+    players: [...players.values()].filter((e) => e.slips.size > 1).map((e) => ({ name: e.name, slips: [...e.slips].sort((a, b) => a - b) })),
+    games: [...games.entries()].filter(([, v]) => v.size > 1).map(([gameKey, v]) => ({ gameKey, slips: [...v].sort((a, b) => a - b) })),
+  };
 }
