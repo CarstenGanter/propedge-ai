@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/db/client";
 import { playedLine, settleParlay, settleProp, settleSingle } from "@/lib/settlement";
+import { legSettlement } from "@/lib/legContract";
 import type { Direction, SettlementStatus } from "@/types";
 
 export interface SettleOptions {
@@ -63,9 +64,11 @@ export async function settlePickById(pickId: string, opts: SettleOptions) {
     }
 
     // Update parlay legs referencing this pick, then re-settle affected parlays.
+    // A frozen leg is graded on its own submitted line; a legacy leg (saved
+    // before 2026-11-30) takes the pick's result.
     const legs = await tx.parlayLeg.findMany({ where: { pickId: pick.id } });
     for (const leg of legs) {
-      await tx.parlayLeg.update({ where: { id: leg.id }, data: { status } });
+      await tx.parlayLeg.update({ where: { id: leg.id }, data: { status: legSettlement(leg, status, actual) } });
     }
     const parlayIds = [...new Set(legs.map((l) => l.parlayId))];
     for (const parlayId of parlayIds) {

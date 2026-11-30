@@ -23,6 +23,7 @@ import type { PickRecord } from "@/lib/analytics";
 import { consensusOf, parseSnapshot, type LineSource } from "@/lib/marketSnapshot";
 import { bestPrizePicksSide, prizePicksValue, readVenueLine, type LineFlag } from "@/lib/analysis/venues";
 import { marketFeatures, type MarketFeatures } from "@/lib/analysis/marketFeatures";
+import { legDisplay } from "@/lib/legContract";
 
 export interface SerializedProp {
   id: string;
@@ -276,6 +277,8 @@ export interface SerializedParlay {
     direction: Direction;
     line: number;
     confidenceScore: number;
+    /** True when line/side are the contract frozen at submission; false for a legacy leg (the pick's played line). */
+    frozen: boolean;
   }[];
 }
 
@@ -296,16 +299,22 @@ export function serializeParlay(
     status: parlay.status,
     placedReal: parlay.placedReal,
     isDemo: parlay.isDemo,
-    legs: parlay.legs.map((leg) => ({
-      id: leg.id,
-      pickId: leg.pickId,
-      status: leg.status,
-      playerName: leg.pick.playerProp.playerName,
-      propType: leg.pick.playerProp.propType,
-      direction: leg.pick.playerProp.direction as Direction,
-      line: leg.pick.playerProp.line,
-      confidenceScore: leg.pick.confidenceScore,
-    })),
+    // The leg as entered: its frozen contract, or for a legacy leg the line
+    // played (Underdog's), not the books' line shown here before 2026-11-30.
+    legs: parlay.legs.map((leg) => {
+      const d = legDisplay(leg, leg.pick.playerProp);
+      return {
+        id: leg.id,
+        pickId: leg.pickId,
+        status: leg.status,
+        playerName: d.playerName,
+        propType: d.propType,
+        direction: d.direction as Direction,
+        line: d.line,
+        confidenceScore: leg.pick.confidenceScore,
+        frozen: d.frozen,
+      };
+    }),
   };
 }
 

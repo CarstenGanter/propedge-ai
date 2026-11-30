@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db/client";
-import { settleParlay } from "@/lib/settlement";
+import { playedLine, settleParlay } from "@/lib/settlement";
+import { freezeLegContract, legSettlement } from "@/lib/legContract";
 import { parlayPayout } from "@/lib/analysis/parlayCorrelation";
 import { todaySlate } from "@/lib/utils/dates";
 import { syncPickTakenFlags } from "@/lib/takenFlags";
@@ -23,7 +24,7 @@ export async function createParlay(input: {
   if (input.pickIds.length < 2) {
     return { ok: false, error: "A parlay needs at least 2 legs." };
   }
-  const picks = await prisma.pick.findMany({ where: { id: { in: input.pickIds } } });
+  const picks = await prisma.pick.findMany({ where: { id: { in: input.pickIds } }, include: { playerProp: true } });
   if (picks.length !== input.pickIds.length) {
     return { ok: false, error: "One or more picks could not be found." };
   }
@@ -32,6 +33,21 @@ export async function createParlay(input: {
   const multiplier = input.payoutMultiplier > 0 ? input.payoutMultiplier : 1;
   const { projectedPayout } = parlayPayout(stake, multiplier);
   const date = input.date ?? todaySlate();
+
+  // Freeze each leg's contract as entered: settlement grades these, never the
+  // live prop, so a line re-entered later cannot change this slip.
+  const legs = await Promise.all(
+    picks.map(async (p) => {
+      const line = playedLine(p.playerProp.line, p.playerProp.underdogLine);
+      const forecast = await prisma.propPrediction.findFirst({
+        where: { playerPropId: p.playerPropId, source: "live", line, createdAt: { lte: new Date() } },
+        orderBy: { createdAt: "desc" },
+        select: { id: true },
+      });
+      const contract = freezeLegContract(p, p.playerProp, forecast?.id ?? null);
+      return { pickId: p.id, ...contract, status: legSettlement(contract, p.status as SettlementStatus, p.playerProp.actualResult) };
+    }),
+  );
 
   const parlay = await prisma.parlay.create({
     data: {
@@ -42,9 +58,7 @@ export async function createParlay(input: {
       projectedPayout,
       placedReal: Boolean(input.placedReal),
       isDemo: picks.every((p) => p.isDemo),
-      legs: {
-        create: picks.map((p) => ({ pickId: p.id, status: p.status })),
-      },
+      legs: { create: legs },
     },
     include: { legs: true },
   });

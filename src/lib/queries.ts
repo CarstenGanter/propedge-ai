@@ -118,7 +118,10 @@ export async function getBankrollRecords(): Promise<BankrollRecord[]> {
   const [parlays, teamParlays, teamPicks] = await Promise.all([
     prisma.parlay.findMany({
       where: { id: { in: ids("parlayId") } },
-      select: { id: true, legs: { select: { pick: { select: { playerProp: { select: { sport: true, propType: true } } } } } } },
+      select: {
+        id: true,
+        legs: { select: { submittedPropType: true, pick: { select: { playerProp: { select: { sport: true, propType: true } } } } } },
+      },
     }),
     prisma.teamParlay.findMany({
       where: { id: { in: ids("teamParlayId") } },
@@ -126,7 +129,13 @@ export async function getBankrollRecords(): Promise<BankrollRecord[]> {
     }),
     prisma.teamPick.findMany({ where: { id: { in: ids("teamPickId") } }, select: { id: true, league: true } }),
   ]);
-  const slipCategory = new Map(parlays.map((p) => [p.id, entryCategory(p.legs.map((l) => l.pick.playerProp))]));
+  // A frozen leg files under the prop type it was submitted as.
+  const slipCategory = new Map(
+    parlays.map((p) => [
+      p.id,
+      entryCategory(p.legs.map((l) => ({ sport: l.pick.playerProp.sport, propType: l.submittedPropType ?? l.pick.playerProp.propType }))),
+    ]),
+  );
   const teamParlayCategory = new Map(
     teamParlays.map((t) => [t.id, entryCategory(t.legs.map((l) => ({ sport: l.teamPick.league, propType: "Moneyline" })))]),
   );

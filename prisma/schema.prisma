@@ -192,6 +192,11 @@ model Parlay {
   placedReal      Boolean  @default(false)
   isDemo          Boolean  @default(false)
   ledgerStatus    String? // null | legacy_unresolved — see BankrollEntry.ledgerStatus
+  // Where payoutMultiplier came from: receipt_verified | user_entered | suggested (the builder's product, unconfirmed)
+  multiplierProvenance String?
+  // Corrections made to this entry after it was saved: JSON array of
+  // { at, field, from, to, source }. Nothing is overwritten without a line here.
+  auditJson       String?
   createdAt       DateTime @default(now())
 
   legs ParlayLeg[]
@@ -206,6 +211,28 @@ model ParlayLeg {
   pickId   String
   pick     Pick   @relation(fields: [pickId], references: [id], onDelete: Cascade)
   status   String @default("pending") // pending | hit | miss | push | void
+
+  // The contract as submitted, frozen when the slip is saved (from 2026-11-30).
+  // Settlement grades the leg on these, never on the live prop, so re-entering
+  // an Underdog line or re-scoring a pick later cannot change a saved entry.
+  // contractProvenance: frozen_at_submission | legacy_unfrozen (legs saved
+  // before the freeze; those settle from the linked pick, flagged as such).
+  contractProvenance  String?
+  submittedLine       Float?
+  submittedDirection  String? // OVER | UNDER
+  submittedPropType   String?
+  submittedPlayerName String?
+  submittedTeam       String? // the player's own team (ESPN id) when known
+  submittedModifier   Float? // Underdog's per-pick payout tag at submission; null = standard or unknown
+  // user_entered (typed on the board before submission) | user_entered_unverified
+  // (typed, not confirmed by a receipt) | receipt_verified
+  submittedModifierProvenance String?
+  submittedModelProb    Float? // model P(this side) — only from the probability model, else null
+  submittedMarketProb   Float? // books' no-vig P(this side) at the line played
+  submittedModelVersion String?
+  predictionLogId       String? // PropPrediction.id of the forecast behind the leg
+  // Why the leg was voided, when known: dnp | line_removed | unknown. Never guessed.
+  voidReason            String?
 }
 
 model AppSettings {

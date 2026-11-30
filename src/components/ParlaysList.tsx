@@ -57,6 +57,14 @@ export function ParlaysList({ parlays }: { parlays: SerializedParlay[] }) {
                 <li key={leg.id} className="flex items-center justify-between">
                   <span>
                     {leg.playerName} · {leg.direction} {leg.line} {leg.propType}
+                    {!leg.frozen && (
+                      <span
+                        className="ml-1.5 text-2xs text-muted-foreground/80"
+                        title="Saved before slip contracts were frozen (2026-11-30): shown and settled from the pick's line, not a stored copy."
+                      >
+                        legacy
+                      </span>
+                    )}
                   </span>
                   <span className="capitalize">{leg.status}</span>
                 </li>
