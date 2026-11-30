@@ -2,8 +2,10 @@ import type { PickRecord } from "@/lib/analytics";
 
 export interface CalibrationPoint {
   bucket: string; // e.g. "70-79"
-  predicted: number; // avg predicted confidence (0..100)
-  actual: number; // actual hit rate (0..100)
+  /** Average predicted confidence (0..100); null when the bin is empty. */
+  predicted: number | null;
+  /** Actual hit rate (0..100); null when the bin is empty — never 0%, which would read as "every pick missed". */
+  actual: number | null;
   count: number; // decided picks in bucket
 }
 
@@ -28,11 +30,9 @@ export function computeCalibration(picks: PickRecord[]): CalibrationPoint[] {
         p.confidenceScore < hi,
     );
     const hits = inBucket.filter((p) => p.status === "hit").length;
-    const predicted =
-      inBucket.length > 0
-        ? inBucket.reduce((s, p) => s + p.confidenceScore, 0) / inBucket.length
-        : (lo + Math.min(hi, 100)) / 2;
-    const actual = inBucket.length > 0 ? (hits / inBucket.length) * 100 : 0;
+    if (inBucket.length === 0) return { bucket: label, predicted: null, actual: null, count: 0 };
+    const predicted = inBucket.reduce((s, p) => s + p.confidenceScore, 0) / inBucket.length;
+    const actual = (hits / inBucket.length) * 100;
     return {
       bucket: label,
       predicted: Math.round(predicted * 10) / 10,

@@ -86,6 +86,14 @@ describe("computeCalibration", () => {
     expect(b.count).toBe(2);
     expect(b.actual).toBe(50);
   });
+
+  it("leaves empty bins null — 80–89 and 90–100 with no picks are not 0%", () => {
+    const points = computeCalibration([pick({ confidenceScore: 64, status: "hit" }), pick({ confidenceScore: 66, status: "miss" })]);
+    for (const label of ["80-89", "90-100", "70-79", "Below 60"]) {
+      expect(points.find((p) => p.bucket === label)).toEqual({ bucket: label, predicted: null, actual: null, count: 0 });
+    }
+    expect(points.find((p) => p.bucket === "60-69")).toEqual({ bucket: "60-69", predicted: 65, actual: 50, count: 2 });
+  });
 });
 
 describe("filterRecords", () => {

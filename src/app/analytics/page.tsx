@@ -389,8 +389,23 @@ export default async function AnalyticsPage({
             <CardHeader>
               <CardTitle>Confidence calibration</CardTitle>
               <p className="text-xs text-muted-foreground">Did 80%-confidence picks actually hit ~80%? Closer lines = better calibrated.</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Only picks scored by the probability model ({calibration.reduce((s, b) => s + b.count, 0)} decided), where
+                confidence is a probability. The Accuracy tab&apos;s confidence tiers count every pick in the view,
+                older 0–100 lean scores included, so its bins can show different counts and rates. An empty bin is
+                left blank, not plotted as 0%.
+              </p>
             </CardHeader>
-            <CardContent><CalibrationChart data={calibration} /></CardContent>
+            <CardContent className="space-y-2">
+              <CalibrationChart data={calibration} />
+              <div className="grid grid-cols-5 gap-1 text-center text-2xs tabular-nums text-muted-foreground">
+                {calibration.map((b) => (
+                  <span key={b.bucket}>
+                    {b.bucket}: n={b.count}
+                  </span>
+                ))}
+              </div>
+            </CardContent>
           </Card>
           <Card>
             <CardHeader><CardTitle>Recent performance trend</CardTitle></CardHeader>

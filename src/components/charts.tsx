@@ -150,11 +150,12 @@ export function CalibrationChart({ data }: { data: CalibrationPoint[] }) {
         <YAxis domain={[0, 100]} {...ui.axis} tickFormatter={(v) => `${v}%`} />
         <Tooltip
           contentStyle={ui.tooltip}
-          formatter={(v, name) => [`${Number(v)}%`, name === "predicted" ? "Predicted" : "Actual hit rate"]}
+          formatter={(v, name) => [v == null ? "no picks" : `${Number(v)}%`, name === "predicted" ? "Predicted" : "Actual hit rate"]}
         />
         <Legend wrapperStyle={ui.legend} formatter={(v) => (v === "predicted" ? "Predicted" : "Actual hit rate")} />
-        <Line type="monotone" dataKey="predicted" stroke={c.series2} strokeWidth={2} strokeDasharray="5 4" dot={{ r: 3 }} />
-        <Line type="monotone" dataKey="actual" stroke={c.series1} strokeWidth={2} dot={{ r: 3 }} />
+        {/* An empty bin is null and draws as a gap, never as a 0% point. */}
+        <Line type="monotone" dataKey="predicted" stroke={c.series2} strokeWidth={2} strokeDasharray="5 4" dot={{ r: 3 }} connectNulls={false} />
+        <Line type="monotone" dataKey="actual" stroke={c.series1} strokeWidth={2} dot={{ r: 3 }} connectNulls={false} />
       </LineChart>
     </ResponsiveContainer>
   );
