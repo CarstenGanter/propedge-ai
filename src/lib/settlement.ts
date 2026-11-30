@@ -83,66 +83,90 @@ export function settleSingle(
   }
 }
 
+/** A slip leg's result, with the player's team when known (frozen at submission, or from the pick). */
+export type ParlayLegResult = SettlementStatus | { status: SettlementStatus; team?: string | null };
+
+export type SettlementRule =
+  | "pending"
+  | "all_hit"
+  | "loss"
+  | "refund_under_two_legs"
+  | "refund_single_team"
+  | "reduced_needs_payout"
+  | "reduced_confirmed";
+
+export interface EntrySettlement {
+  status: "pending" | "won" | "lost" | "void" | "provisional_reduced";
+  /** Total returned (stake included); null while pending or provisional. */
+  payout: number | null;
+  profitLoss: number | null;
+  rule: SettlementRule;
+}
+
 /**
- * Settle a parlay from its legs' settlement statuses and a manual multiplier.
- * - a 2-pick entry with a push/void leg => refunded, whatever the other leg did
- * - any leg miss => lost
- * - a leg push/void reduces the effective multiplier (leg removed)
- * - all remaining legs hit => won
+ * Settle a pick'em slip from its legs. A push or void removes a leg.
+ *
+ * Underdog Standard rules as applied here — CONSERVATIVE, NOT YET VERIFIED
+ * against Underdog's Help Center (its pages refused automated reads on
+ * 2026-11-30), so each is flagged for confirmation:
+ *  1. Fewer than 2 legs left, or the legs left all from one team → refunded,
+ *     whatever those legs did. Verified for one case only: the 2026-10-25
+ *     receipt (Dillon void, Hill missed → $3 refunded).
+ *  2. A miss among the legs left → lost.
+ *  3. Every leg hit, none removed → paid at the slip's multiplier.
+ *  4. Every leg left hit after a removal → NOT computed. The old geometric-mean
+ *     shortcut (multiplier^(left/n)) fabricated a payout whenever the legs had
+ *     different payout tags or a correlation trim; the slip is marked
+ *     provisional_reduced until the payout Underdog paid is confirmed.
+ *  5. A tie (push) is treated like a void: the leg is removed. Unverified.
+ * A pure function of its inputs: settling the same slip twice gives the same
+ * result, and callers write it with set (never increment), so re-running
+ * settlement cannot double-count.
  */
 export function settleParlay(
   stake: number,
   multiplier: number,
-  legStatuses: SettlementStatus[],
-): BankrollResult & { effectiveMultiplier: number } {
-  if (legStatuses.length === 0 || legStatuses.some((s) => s === "pending")) {
-    return {
-      stake,
-      payout: 0,
-      profitLoss: 0,
-      status: "pending",
-      effectiveMultiplier: multiplier,
-    };
+  legs: ParlayLegResult[],
+  opts: { confirmedPayout?: number | null } = {},
+): EntrySettlement {
+  const rows = legs.map((l) => (typeof l === "string" ? { status: l, team: null } : { status: l.status, team: l.team ?? null }));
+  if (rows.length === 0 || rows.some((r) => r.status === "pending")) {
+    return { status: "pending", payout: null, profitLoss: null, rule: "pending" };
   }
-  // Underdog has no 1-pick entry, so it refunds a 2-pick entry that loses a
-  // leg (2026-10-25: Dillon inactive, Hill missed — refunded, not lost).
-  if (legStatuses.length === 2 && legStatuses.some((s) => s === "push" || s === "void")) {
-    return { stake, payout: stake, profitLoss: 0, status: "void", effectiveMultiplier: 1 };
-  }
-  if (legStatuses.some((s) => s === "miss")) {
-    return {
-      stake,
-      payout: 0,
-      profitLoss: round2(-stake),
-      status: "lost",
-      effectiveMultiplier: 0,
-    };
-  }
-  const liveLegs = legStatuses.filter((s) => s === "hit").length;
-  const removed = legStatuses.filter((s) => s === "push" || s === "void").length;
+  const refund = (rule: SettlementRule): EntrySettlement => ({ status: "void", payout: round2(stake), profitLoss: 0, rule });
+  const active = rows.filter((r) => r.status !== "push" && r.status !== "void");
+  const removed = rows.length - active.length;
 
-  if (liveLegs === 0) {
-    // all legs voided/pushed → stake returned
-    return {
-      stake,
-      payout: stake,
-      profitLoss: 0,
-      status: "void",
-      effectiveMultiplier: 1,
-    };
+  if (active.length < 2) return refund("refund_under_two_legs");
+  // Only when every remaining leg's team is known: an unknown team never forces a refund.
+  if (active.every((r) => r.team != null) && new Set(active.map((r) => r.team)).size < 2) return refund("refund_single_team");
+  if (active.some((r) => r.status === "miss")) return { status: "lost", payout: 0, profitLoss: round2(-stake), rule: "loss" };
+  if (removed === 0) {
+    const payout = round2(stake * multiplier);
+    return { status: "won", payout, profitLoss: round2(payout - stake), rule: "all_hit" };
   }
+  if (opts.confirmedPayout != null && Number.isFinite(opts.confirmedPayout) && opts.confirmedPayout >= 0) {
+    const payout = round2(opts.confirmedPayout);
+    return { status: "won", payout, profitLoss: round2(payout - stake), rule: "reduced_confirmed" };
+  }
+  return { status: "provisional_reduced", payout: null, profitLoss: null, rule: "reduced_needs_payout" };
+}
 
-  // Reduce the multiplier proportionally when legs are voided (approximation of
-  // Underdog's leg-removal behavior; user can override the multiplier manually).
-  const perLeg = Math.pow(multiplier, 1 / legStatuses.length);
-  const effectiveMultiplier = removed > 0 ? Math.pow(perLeg, liveLegs) : multiplier;
-  const payout = round2(stake * effectiveMultiplier);
+/**
+ * What a slip's settlement writes to the Parlay row and its bankroll entry. A
+ * provisional slip keeps its bankroll entry pending, so it stays out of P/L
+ * until its payout is confirmed.
+ */
+export function settlementWrites(r: EntrySettlement): {
+  parlay: { status: string; actualPayout: number | null; profitLoss: number | null; settlementRule: SettlementRule };
+  entry: { status: WagerStatus; payout: number; profitLoss: number };
+} {
+  const final = r.status === "won" || r.status === "lost" || r.status === "void";
   return {
-    stake,
-    payout,
-    profitLoss: round2(payout - stake),
-    status: "won",
-    effectiveMultiplier: round2(effectiveMultiplier),
+    parlay: { status: r.status, actualPayout: final ? r.payout : null, profitLoss: final ? r.profitLoss : null, settlementRule: r.rule },
+    entry: final
+      ? { status: r.status as WagerStatus, payout: r.payout ?? 0, profitLoss: r.profitLoss ?? 0 }
+      : { status: "pending", payout: 0, profitLoss: 0 },
   };
 }
 

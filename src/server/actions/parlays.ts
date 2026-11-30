@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db/client";
-import { playedLine, settleParlay } from "@/lib/settlement";
+import { playedLine } from "@/lib/settlement";
+import { recalcParlay } from "@/lib/settle";
 import { freezeLegContract, legSettlement } from "@/lib/legContract";
 import { parlayPayout } from "@/lib/analysis/parlayCorrelation";
 import { todaySlate } from "@/lib/utils/dates";
@@ -79,22 +80,7 @@ export async function createParlay(input: {
   });
 
   // If every leg is already decided, settle immediately.
-  const legStatuses = parlay.legs.map((l) => l.status as SettlementStatus);
-  if (!legStatuses.includes("pending")) {
-    const result = settleParlay(stake, multiplier, legStatuses);
-    await prisma.parlay.update({
-      where: { id: parlay.id },
-      data: {
-        status: result.status,
-        actualPayout: result.payout,
-        profitLoss: result.profitLoss,
-      },
-    });
-    await prisma.bankrollEntry.updateMany({
-      where: { parlayId: parlay.id, entryType: "parlay" },
-      data: { payout: result.payout, profitLoss: result.profitLoss, status: result.status },
-    });
-  }
+  if (!parlay.legs.some((l) => l.status === "pending")) await recalcParlay(parlay.id);
 
   // A real slip marks its legs as taken; a simulated one leaves them alone.
   await syncPickTakenFlags(prisma, input.pickIds);
@@ -122,6 +108,26 @@ export async function deleteParlayAction(id: string): Promise<{ ok: boolean }> {
   await prisma.parlay.delete({ where: { id } });
   // Picks another real entry still holds stay taken.
   await syncPickTakenFlags(prisma, legs.map((l) => l.pickId));
+  revalidateAll();
+  return { ok: true };
+}
+
+/**
+ * Record the payout Underdog actually paid on a reduced slip (status
+ * provisional_reduced: every remaining leg hit after a void) and settle it.
+ * The reduced payout is never computed — it is typed from Underdog.
+ */
+export async function confirmReducedPayout(id: string, payout: number): Promise<{ ok: boolean; error?: string }> {
+  if (!Number.isFinite(payout) || payout < 0) return { ok: false, error: "Enter the total Underdog returned (0 or more)." };
+  const p = await prisma.parlay.findUnique({ where: { id } });
+  if (!p) return { ok: false, error: "Slip not found." };
+  if (p.status !== "provisional_reduced") return { ok: false, error: "Only a reduced slip waiting for its payout can be confirmed." };
+  const audit = [
+    ...(p.auditJson ? (JSON.parse(p.auditJson) as unknown[]) : []),
+    { at: new Date().toISOString(), field: "confirmedPayout", from: p.confirmedPayout, to: payout, source: "operator, from Underdog" },
+  ];
+  await prisma.parlay.update({ where: { id }, data: { confirmedPayout: payout, auditJson: JSON.stringify(audit) } });
+  await recalcParlay(id);
   revalidateAll();
   return { ok: true };
 }

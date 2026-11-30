@@ -4,6 +4,7 @@ import {
   moneylinePayout,
   playedLine,
   settleParlay,
+  settlementWrites,
   settleProp,
   settleSingle,
   settleTeamMoneyline,
@@ -41,34 +42,87 @@ describe("settleSingle", () => {
 
 describe("settleParlay", () => {
   it("pays stake * multiplier when all legs hit", () => {
-    const r = settleParlay(5, 10, ["hit", "hit", "hit"]);
-    expect(r.status).toBe("won");
-    expect(r.payout).toBe(50);
-    expect(r.profitLoss).toBe(45);
+    expect(settleParlay(5, 10, ["hit", "hit", "hit"])).toEqual({ status: "won", payout: 50, profitLoss: 45, rule: "all_hit" });
   });
   it("loses the stake if any leg misses", () => {
-    const r = settleParlay(5, 10, ["hit", "miss", "hit"]);
-    expect(r.status).toBe("lost");
-    expect(r.profitLoss).toBe(-5);
+    expect(settleParlay(5, 10, ["hit", "miss", "hit"])).toEqual({ status: "lost", payout: 0, profitLoss: -5, rule: "loss" });
   });
   it("stays pending until all legs decided", () => {
     expect(settleParlay(5, 10, ["hit", "pending"]).status).toBe("pending");
+    expect(settleParlay(5, 10, []).status).toBe("pending");
   });
-  it("reduces multiplier when a leg is voided", () => {
-    const r = settleParlay(5, 9, ["hit", "hit", "void"]);
-    expect(r.status).toBe("won");
-    expect(r.effectiveMultiplier).toBeLessThan(9);
-    expect(r.effectiveMultiplier).toBeGreaterThan(1);
-  });
-  it("refunds a 2-pick entry with a void leg, whatever the other leg did (Underdog, 2026-10-25 Dillon + Hill)", () => {
+  it("refunds a 2-pick entry with a void or push leg, whatever the other leg did", () => {
     for (const other of ["miss", "hit"] as const) {
-      const r = settleParlay(3, 3.5, ["void", other]);
-      expect(r).toMatchObject({ status: "void", payout: 3, profitLoss: 0, effectiveMultiplier: 1 });
+      expect(settleParlay(3, 3.5, ["void", other])).toEqual({ status: "void", payout: 3, profitLoss: 0, rule: "refund_under_two_legs" });
     }
     expect(settleParlay(3, 3.5, ["hit", "push"]).status).toBe("void");
   });
+  it("refunds a 3-pick entry left with one leg after two voids, even if that leg hit or missed", () => {
+    for (const last of ["hit", "miss"] as const) {
+      expect(settleParlay(3, 6.5, ["void", "void", last])).toMatchObject({ status: "void", payout: 3, profitLoss: 0, rule: "refund_under_two_legs" });
+    }
+  });
+  it("refunds a 3-pick entry whose remaining legs are all from one team", () => {
+    const r = settleParlay(3, 6.5, [
+      { status: "hit", team: "24" },
+      { status: "hit", team: "24" },
+      { status: "void", team: "12" },
+    ]);
+    expect(r).toEqual({ status: "void", payout: 3, profitLoss: 0, rule: "refund_single_team" });
+  });
+  it("never refunds on team grounds when a remaining leg's team is unknown", () => {
+    expect(settleParlay(3, 6.5, [{ status: "hit", team: "24" }, { status: "hit", team: null }, { status: "void", team: "12" }]).rule).toBe("reduced_needs_payout");
+  });
   it("still loses a 3-pick entry with a void leg and a miss", () => {
     expect(settleParlay(5, 6, ["void", "miss", "hit"]).status).toBe("lost");
+  });
+  it("does not fabricate a reduced payout: a void with every other leg hit waits for the confirmed payout", () => {
+    // Unequal payout tags (1.71 x 2.10 x 1.87 = 6.71): the old geometric mean
+    // paid 6.71^(2/3) = 3.56x, which is neither leg pair's product.
+    const r = settleParlay(3, 6.71, [{ status: "hit", team: "1" }, { status: "hit", team: "2" }, { status: "void", team: "3" }]);
+    expect(r).toEqual({ status: "provisional_reduced", payout: null, profitLoss: null, rule: "reduced_needs_payout" });
+    expect(settleParlay(3, 6.71, ["hit", "hit", "void"], { confirmedPayout: 10.77 })).toEqual({
+      status: "won", payout: 10.77, profitLoss: 7.77, rule: "reduced_confirmed",
+    });
+  });
+  it("treats an integer-line tie as a removed leg", () => {
+    // Receptions OVER 3 with exactly 3 catches is a push, which removes the leg.
+    const leg = settleProp(3, "OVER", 3);
+    expect(leg).toBe("push");
+    expect(settleParlay(3, 3.5, ["hit", leg]).rule).toBe("refund_under_two_legs");
+    expect(settleParlay(3, 6.5, ["hit", "hit", leg]).rule).toBe("reduced_needs_payout");
+  });
+  it("is a pure function: settling the same slip again gives the same result", () => {
+    const legs = ["hit", "miss"] as const;
+    expect(settleParlay(3, 3.08, [...legs])).toEqual(settleParlay(3, 3.08, [...legs]));
+  });
+});
+
+describe("settleParlay on the supplied Underdog receipts", () => {
+  it("2026-11-29 Restrepo U4.5 (miss) / Montgomery O6.5 (hit), 3.08x, $3 → lost, nothing returned", () => {
+    expect(settleParlay(3, 3.08, ["miss", "hit"])).toEqual({ status: "lost", payout: 0, profitLoss: -3, rule: "loss" });
+  });
+  it("2026-11-15 Moreau O9.5 (0) / Herbert O44.5 (7), 24.75x, $3 → lost, nothing returned", () => {
+    // Leg modifiers are unknown (null) and play no part in a loss.
+    expect(settleParlay(3, 24.75, [settleProp(9.5, "OVER", 0), settleProp(44.5, "OVER", 7)])).toEqual({
+      status: "lost", payout: 0, profitLoss: -3, rule: "loss",
+    });
+  });
+  it("2026-10-25 Hill U29.5 (33, miss) / Dillon O9.5 (void), 3.5x, $3 → refunded $3", () => {
+    expect(settleParlay(3, 3.5, [settleProp(29.5, "UNDER", 33), "void"])).toEqual({
+      status: "void", payout: 3, profitLoss: 0, rule: "refund_under_two_legs",
+    });
+  });
+});
+
+describe("settlementWrites", () => {
+  it("keeps a provisional slip's bankroll entry pending, out of P/L", () => {
+    const w = settlementWrites(settleParlay(3, 6.5, ["hit", "hit", "void"]));
+    expect(w.parlay).toEqual({ status: "provisional_reduced", actualPayout: null, profitLoss: null, settlementRule: "reduced_needs_payout" });
+    expect(w.entry).toEqual({ status: "pending", payout: 0, profitLoss: 0 });
+  });
+  it("writes a refund as void with the stake returned", () => {
+    expect(settlementWrites(settleParlay(3, 3.5, ["void", "miss"])).entry).toEqual({ status: "void", payout: 3, profitLoss: 0 });
   });
 });
 

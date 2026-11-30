@@ -197,6 +197,13 @@ model Parlay {
   // Corrections made to this entry after it was saved: JSON array of
   // { at, field, from, to, source }. Nothing is overwritten without a line here.
   auditJson       String?
+  // Which settlement rule decided the slip (pending | all_hit | loss |
+  // refund_under_two_legs | refund_single_team | reduced_needs_payout |
+  // reduced_confirmed). status "provisional_reduced" = every remaining leg hit
+  // after a void, and the reduced payout is not computed: it waits for the
+  // payout Underdog actually paid, typed in as confirmedPayout.
+  settlementRule  String?
+  confirmedPayout Float? // total returned, as confirmed by the operator from Underdog
   createdAt       DateTime @default(now())
 
   legs ParlayLeg[]

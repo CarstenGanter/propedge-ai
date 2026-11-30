@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { DemoDataBadge } from "@/components/badges";
 import { EmptyState } from "@/components/common";
-import { deleteParlayAction, voidParlay } from "@/server/actions/parlays";
+import { confirmReducedPayout, deleteParlayAction, voidParlay } from "@/server/actions/parlays";
 import { formatCurrency, formatSignedCurrency } from "@/lib/utils/format";
 import type { SerializedParlay } from "@/lib/dto";
 
@@ -18,6 +18,7 @@ const STATUS_VARIANT: Record<string, "muted" | "success" | "danger" | "warning">
   lost: "danger",
   void: "warning",
   push: "warning",
+  provisional_reduced: "warning",
 };
 
 export function ParlaysList({ parlays }: { parlays: SerializedParlay[] }) {
@@ -49,7 +50,9 @@ export function ParlaysList({ parlays }: { parlays: SerializedParlay[] }) {
                 {p.date} · {p.legs.length} legs · {p.stake ? formatCurrency(p.stake) : "$0"} @ {p.payoutMultiplier}x
               </p>
             </div>
-            <Badge variant={STATUS_VARIANT[p.status] ?? "muted"}>{p.status}</Badge>
+            <Badge variant={STATUS_VARIANT[p.status] ?? "muted"}>
+              {p.status === "provisional_reduced" ? "needs payout" : p.status}
+            </Badge>
           </CardHeader>
           <CardContent className="space-y-2">
             <ul className="space-y-1 text-xs text-muted-foreground">
@@ -88,6 +91,7 @@ export function ParlaysList({ parlays }: { parlays: SerializedParlay[] }) {
                 {p.profitLoss == null ? "pending" : formatSignedCurrency(p.profitLoss)}
               </span>
             </div>
+            {p.status === "provisional_reduced" && <ConfirmPayout id={p.id} stake={p.stake} disabled={pending} act={act} />}
             <div className="flex justify-end gap-1">
               {p.status === "pending" && (
                 <Button size="sm" variant="ghost" onClick={() => act(() => voidParlay(p.id))} disabled={pending}>
@@ -101,6 +105,64 @@ export function ParlaysList({ parlays }: { parlays: SerializedParlay[] }) {
           </CardContent>
         </Card>
       ))}
+    </div>
+  );
+}
+
+/**
+ * A reduced slip (a void, every other leg hit) is not paid by formula: the app
+ * waits for the total Underdog actually returned.
+ */
+function ConfirmPayout({
+  id,
+  stake,
+  disabled,
+  act,
+}: {
+  id: string;
+  stake: number;
+  disabled: boolean;
+  act: (fn: () => Promise<unknown>) => void;
+}) {
+  const [value, setValue] = React.useState("");
+  const [error, setError] = React.useState<string | null>(null);
+  const payout = Number(value);
+  return (
+    <div className="space-y-1 rounded-md border border-warning/30 bg-warning/5 p-2 text-xs">
+      <p className="text-muted-foreground">
+        A leg was voided and every other leg hit. Underdog reduces the payout; enter the total it returned (stake{" "}
+        {formatCurrency(stake)} included) to settle this slip.
+      </p>
+      <div className="flex items-center gap-2">
+        <label htmlFor={`payout-${id}`} className="sr-only">
+          Total returned
+        </label>
+        <input
+          id={`payout-${id}`}
+          type="number"
+          min="0"
+          step="0.01"
+          inputMode="decimal"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder="Total returned"
+          className="h-8 w-32 rounded-md border border-border bg-background px-2 tabular-nums"
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled || value === "" || !Number.isFinite(payout) || payout < 0}
+          onClick={() =>
+            act(async () => {
+              const r = await confirmReducedPayout(id, payout);
+              setError(r.ok ? null : r.error ?? "Could not save.");
+            })
+          }
+        >
+          Settle at this payout
+        </Button>
+      </div>
+      {error && <p className="text-danger">{error}</p>}
     </div>
   );
 }

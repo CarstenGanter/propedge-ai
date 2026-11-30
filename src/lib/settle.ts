@@ -1,7 +1,8 @@
 import "server-only";
 import { prisma } from "@/lib/db/client";
-import { playedLine, settleParlay, settleProp, settleSingle } from "@/lib/settlement";
+import { playedLine, settleParlay, settlementWrites, settleProp, settleSingle } from "@/lib/settlement";
 import { legSettlement } from "@/lib/legContract";
+import { LEGACY_UNRESOLVED } from "@/lib/ledger";
 import type { Direction, SettlementStatus } from "@/types";
 
 export interface SettleOptions {
@@ -84,33 +85,26 @@ type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 async function recalcParlayTx(tx: Tx, parlayId: string) {
   const parlay = await tx.parlay.findUnique({
     where: { id: parlayId },
-    include: { legs: true },
+    include: { legs: { include: { pick: { select: { playerProp: { select: { playerTeamId: true } } } } } } },
   });
   if (!parlay) return;
+  // An unresolved legacy slip is never settled automatically: it waits for a receipt.
+  if (parlay.ledgerStatus === LEGACY_UNRESOLVED) return;
 
-  const legStatuses = parlay.legs.map((l) => l.status as SettlementStatus);
-  const result = settleParlay(parlay.stake, parlay.payoutMultiplier, legStatuses);
+  // Each leg's team: frozen at submission, else (legacy legs) the pick's player team.
+  const legs = parlay.legs.map((l) => ({
+    status: l.status as SettlementStatus,
+    team: l.submittedTeam ?? l.pick.playerProp.playerTeamId,
+  }));
+  const result = settleParlay(parlay.stake, parlay.payoutMultiplier, legs, { confirmedPayout: parlay.confirmedPayout });
+  const writes = settlementWrites(result);
 
-  await tx.parlay.update({
-    where: { id: parlayId },
-    data: {
-      status: result.status,
-      actualPayout: result.status === "pending" ? null : result.payout,
-      profitLoss: result.status === "pending" ? null : result.profitLoss,
-    },
-  });
+  // Set, never increment: re-running settlement writes the same values.
+  await tx.parlay.update({ where: { id: parlayId }, data: writes.parlay });
+  await tx.bankrollEntry.updateMany({ where: { parlayId, entryType: "parlay" }, data: writes.entry });
+}
 
-  const entry = await tx.bankrollEntry.findFirst({
-    where: { parlayId, entryType: "parlay" },
-  });
-  if (entry) {
-    await tx.bankrollEntry.update({
-      where: { id: entry.id },
-      data: {
-        payout: result.status === "pending" ? 0 : result.payout,
-        profitLoss: result.status === "pending" ? 0 : result.profitLoss,
-        status: result.status,
-      },
-    });
-  }
+/** Re-settle one slip from its legs as they stand (after a confirmed payout, or to repair). */
+export async function recalcParlay(parlayId: string) {
+  await prisma.$transaction(async (tx) => recalcParlayTx(tx, parlayId));
 }
