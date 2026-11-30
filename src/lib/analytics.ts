@@ -47,6 +47,11 @@ export interface BankrollRecord {
   entryType?: string;
   sport?: string;
   propType?: string;
+  /** Real money (the slip or single was actually placed). The ledger counts only these. */
+  placedReal?: boolean;
+  isDemo?: boolean;
+  /** null, or "legacy_unresolved": kept for history, left out of P/L. */
+  ledgerStatus?: string | null;
 }
 
 export interface Record4 {
@@ -319,6 +324,9 @@ export function profitLossBy(
 ): PLByGroup[] {
   const map = new Map<string, PLByGroup>();
   for (const e of entries) {
+    // Settled only, as in summarizeBankroll: a pending stake has no result yet
+    // and would drag ROI toward zero, so the table and the headline would disagree.
+    if (e.status === "pending") continue;
     const k = keyFn(e);
     if (!k) continue;
     const g =

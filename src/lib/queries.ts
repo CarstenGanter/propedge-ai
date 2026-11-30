@@ -13,6 +13,7 @@ import {
 } from "@/lib/dto";
 import type { BankrollRecord, PickRecord, TeamRecordInput } from "@/lib/analytics";
 import type { LineEdgeInput } from "@/lib/analysis/lineEdge";
+import { entryCategory } from "@/lib/ledger";
 import type { Direction, SettlementStatus, TeamStatus, WagerStatus } from "@/types";
 
 export interface PropModelInput {
@@ -101,20 +102,60 @@ export async function getBankrollEntries() {
 }
 
 /** Bankroll rows enriched with sport/propType (via the linked pick) for P/L breakdowns. */
+/**
+ * Every bankroll row with what the real-money ledger needs to file it: whether
+ * it was really placed, its legacy status, and its sport and prop type — a
+ * single's from its pick, a slip's from its legs (a mixed bucket when they
+ * differ), a team bet's from its league. Slips used to carry no sport at all,
+ * so a sport-filtered table silently left every slip out.
+ */
 export async function getBankrollRecords(): Promise<BankrollRecord[]> {
   const entries = await prisma.bankrollEntry.findMany({
     include: { pick: { include: { playerProp: true } } },
   });
-  return entries.map((e) => ({
-    date: e.date,
-    profitLoss: e.profitLoss,
-    stake: e.stake,
-    payout: e.payout,
-    status: e.status as WagerStatus,
-    entryType: e.entryType,
-    sport: e.pick?.playerProp.sport,
-    propType: e.pick?.playerProp.propType,
-  }));
+  const ids = (k: "parlayId" | "teamParlayId" | "teamPickId") =>
+    [...new Set(entries.map((e) => e[k]).filter((x): x is string => x != null))];
+  const [parlays, teamParlays, teamPicks] = await Promise.all([
+    prisma.parlay.findMany({
+      where: { id: { in: ids("parlayId") } },
+      select: { id: true, legs: { select: { pick: { select: { playerProp: { select: { sport: true, propType: true } } } } } } },
+    }),
+    prisma.teamParlay.findMany({
+      where: { id: { in: ids("teamParlayId") } },
+      select: { id: true, legs: { select: { teamPick: { select: { league: true } } } } },
+    }),
+    prisma.teamPick.findMany({ where: { id: { in: ids("teamPickId") } }, select: { id: true, league: true } }),
+  ]);
+  const slipCategory = new Map(parlays.map((p) => [p.id, entryCategory(p.legs.map((l) => l.pick.playerProp))]));
+  const teamParlayCategory = new Map(
+    teamParlays.map((t) => [t.id, entryCategory(t.legs.map((l) => ({ sport: l.teamPick.league, propType: "Moneyline" })))]),
+  );
+  const teamPickLeague = new Map(teamPicks.map((t) => [t.id, t.league]));
+
+  return entries.map((e) => {
+    const category = e.pick
+      ? { sport: e.pick.playerProp.sport, propType: e.pick.playerProp.propType }
+      : e.parlayId
+        ? slipCategory.get(e.parlayId) ?? {}
+        : e.teamParlayId
+          ? teamParlayCategory.get(e.teamParlayId) ?? {}
+          : e.teamPickId && teamPickLeague.has(e.teamPickId)
+            ? { sport: teamPickLeague.get(e.teamPickId), propType: "Moneyline" }
+            : {};
+    return {
+      date: e.date,
+      profitLoss: e.profitLoss,
+      stake: e.stake,
+      payout: e.payout,
+      status: e.status as WagerStatus,
+      entryType: e.entryType,
+      sport: category.sport,
+      propType: category.propType,
+      placedReal: e.placedReal,
+      isDemo: e.isDemo,
+      ledgerStatus: e.ledgerStatus,
+    };
+  });
 }
 
 export async function getParlays() {

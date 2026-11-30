@@ -12,22 +12,20 @@ import {
 } from "@/lib/queries";
 import { summarizeLineEdge, MIN_DECIDED_FOR_SIGNAL, type LineEdgeSummary } from "@/lib/analysis/lineEdge";
 import { getSettings } from "@/lib/settings";
+import { ledgerViews, type LedgerExclusions } from "@/lib/ledger";
 import {
   assessRate,
   avgConfidenceWinnersVsLosers,
   computeRecord,
   computeTeamRecord,
-  cumulativePLSeries,
   defaultSport,
   filterRecords,
   groupRecords,
-  profitLossBy,
   recordByDirection,
   recordByLeague,
   recordByPropType,
   recordBySport,
   significantGroups,
-  summarizeBankroll,
   teamRecordByLeague,
   wilsonInterval,
   type AccuracyScope,
@@ -45,7 +43,7 @@ import { MarketSkillPanel } from "@/components/MarketSkillPanel";
 import { liveModelVersions, loadBoardPicks, overGapRows, payoutRoi, skillSection, type BoardPicks } from "@/lib/predictionReport";
 import { BASELINE_V0 } from "@/lib/predictionLog";
 import { confidenceTier, CONFIDENCE_TIERS } from "@/lib/analysis/confidenceModel";
-import { formatPercent, formatSignedCurrency } from "@/lib/utils/format";
+import { formatCurrency, formatPercent, formatSignedCurrency } from "@/lib/utils/format";
 import { cn } from "@/lib/utils/cn";
 
 export const dynamic = "force-dynamic";
@@ -157,7 +155,10 @@ export default async function AnalyticsPage({
   const teamByLeague = teamRecordByLeague(teamRecords);
 
   const overall = computeRecord(records);
-  const summary = summarizeBankroll(bankroll, settings.bankrollStartingAmount);
+  // Real money, one ledger: the headline, both P/L tables and the bankroll chart
+  // all come from the same entries, filtered to the sport being viewed.
+  const ledger = ledgerViews(bankroll, sport, settings.bankrollStartingAmount);
+  const summary = ledger.summary;
   const bySport = recordBySport(records);
   const byLeague = recordByLeague(records);
   const byPropType = recordByPropType(records);
@@ -165,9 +166,9 @@ export default async function AnalyticsPage({
   const byTier = groupRecords(records, (p) => confidenceTier(p.confidenceScore)).sort(
     (a, b) => CONFIDENCE_TIERS.indexOf(a.key as never) - CONFIDENCE_TIERS.indexOf(b.key as never),
   );
-  const plBySport = profitLossBy(bankroll, (e) => e.sport);
-  const plByProp = profitLossBy(bankroll, (e) => e.propType);
-  const plSeries = cumulativePLSeries(bankroll, settings.bankrollStartingAmount);
+  const plBySport = ledger.bySport;
+  const plByProp = ledger.byPropType;
+  const plSeries = ledger.series;
   // The calibration curve has the same requirement as Brier: a probability.
   const calibrationRecords = records.filter((r) => r.scoringProfile === "distribution");
   const calibration = computeCalibration(calibrationRecords);
@@ -221,8 +222,18 @@ export default async function AnalyticsPage({
           sub={verdict.interval ? `95% range ${verdict.interval.low.toFixed(0)}–${verdict.interval.high.toFixed(0)}%` : undefined}
           accent="primary"
         />
-        <StatCard label="ROI" value={formatPercent(summary.roi)} accent={summary.roi >= 0 ? "success" : "danger"} />
-        <StatCard label="All-time P/L" value={formatSignedCurrency(summary.profitLoss)} accent={summary.profitLoss >= 0 ? "success" : "danger"} />
+        <StatCard
+          label="Real-money ROI"
+          value={formatPercent(summary.roi)}
+          sub={`${sport === "All" ? "all sports" : sport} · settled entries`}
+          accent={summary.roi >= 0 ? "success" : "danger"}
+        />
+        <StatCard
+          label="Real-money P/L"
+          value={formatSignedCurrency(summary.profitLoss)}
+          sub={`on ${formatCurrency(summary.staked)} staked`}
+          accent={summary.profitLoss >= 0 ? "success" : "danger"}
+        />
       </div>
 
       <BarVerdictCard verdict={verdict} bar={barPercent} legs={REFERENCE_LEGS} />
@@ -345,8 +356,15 @@ export default async function AnalyticsPage({
         </TabsContent>
 
         <TabsContent value="pl" className="space-y-4">
+          <LedgerNote sport={sport} excluded={ledger.excluded} />
           <Card>
-            <CardHeader><CardTitle>Bankroll over time</CardTitle></CardHeader>
+            <CardHeader>
+              <CardTitle>Bankroll over time</CardTitle>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Starting bankroll plus every settled real-money entry
+                {sport === "All" ? "" : ` in ${sport}`}. It ends at the P/L shown above.
+              </p>
+            </CardHeader>
             <CardContent><ProfitLossChart data={plSeries} /></CardContent>
           </Card>
           <div className="grid gap-4 lg:grid-cols-2">
@@ -355,7 +373,12 @@ export default async function AnalyticsPage({
               <CardContent><PLTable rows={plBySport} /></CardContent>
             </Card>
             <Card>
-              <CardHeader><CardTitle>P/L by prop type</CardTitle></CardHeader>
+              <CardHeader>
+                <CardTitle>P/L by prop type</CardTitle>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Actual entries. A slip whose legs are different prop types is filed as {"\u201c"}Mixed props{"\u201d"}.
+                </p>
+              </CardHeader>
               <CardContent><PLTable rows={plByProp} /></CardContent>
             </Card>
           </div>
@@ -810,6 +833,25 @@ function RecordTable({ groups, showSample = false }: { groups: GroupedRecord[]; 
         );
       })}
     </div>
+  );
+}
+
+/**
+ * What the real-money ledger leaves out, so nothing is hidden silently.
+ * Hypothetical per-pick returns live on the Model vs market tab, never here.
+ */
+function LedgerNote({ sport, excluded }: { sport: string; excluded: LedgerExclusions }) {
+  const parts = [
+    excluded.legacyUnresolved > 0 && `${excluded.legacyUnresolved} unresolved legacy entr${excluded.legacyUnresolved === 1 ? "y" : "ies"} (kept, awaiting a receipt)`,
+    excluded.simulated > 0 && `${excluded.simulated} simulated`,
+    excluded.otherSport > 0 && `${excluded.otherSport} in other sports`,
+    excluded.unknownSport > 0 && `${excluded.unknownSport} with no sport`,
+  ].filter(Boolean);
+  return (
+    <p className="text-xs text-muted-foreground">
+      Real-money entries only{sport === "All" ? "" : `, ${sport}`}. Hypothetical per-pick returns are on the Model vs
+      market tab.{parts.length > 0 && <> Not counted: {parts.join(", ")}.</>}
+    </p>
   );
 }
 

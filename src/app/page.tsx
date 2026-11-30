@@ -15,6 +15,7 @@ import {
 } from "@/lib/queries";
 import { getSettings } from "@/lib/settings";
 import { computeRecord, computeTeamRecord, summarizeBankroll } from "@/lib/analytics";
+import { canonicalLedger } from "@/lib/ledger";
 import { formatCurrency, formatPercent, formatSignedCurrency } from "@/lib/utils/format";
 import { formatSlate, isoWeekKey, monthKey, todaySlate } from "@/lib/utils/dates";
 
@@ -32,9 +33,12 @@ export default async function DashboardPage() {
 
   const record = computeRecord(records);
   const teamRecord = computeTeamRecord(teamRecords);
-  const summary = summarizeBankroll(bankroll, settings.bankrollStartingAmount);
+  // Real money only: the same canonical ledger as Analytics, so a simulated
+  // slip or an unresolved legacy row never moves the bankroll.
+  const ledger = canonicalLedger(bankroll, "All").entries;
+  const summary = summarizeBankroll(ledger, settings.bankrollStartingAmount);
   const today = todaySlate();
-  const settledEntries = bankroll.filter((b) => b.status !== "pending");
+  const settledEntries = ledger.filter((b) => b.status !== "pending");
   const sumPL = (rows: typeof settledEntries) => rows.reduce((s, b) => s + b.profitLoss, 0);
   const dailyPL = sumPL(settledEntries.filter((b) => b.date === today));
   const weekPL = sumPL(settledEntries.filter((b) => isoWeekKey(b.date) === isoWeekKey(today)));

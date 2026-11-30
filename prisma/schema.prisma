@@ -170,6 +170,10 @@ model BankrollEntry {
   placedReal Boolean  @default(false)
   notes      String?
   isDemo     Boolean  @default(false)
+  // null = part of the real-money ledger. "legacy_unresolved" = kept intact for
+  // history but left out of P/L and ROI until a receipt settles it (the stale
+  // July slips, the legless slips and the 2026-09-10 singles with no pick).
+  ledgerStatus String?
   createdAt  DateTime @default(now())
 
   @@index([date])
@@ -187,6 +191,7 @@ model Parlay {
   status          String   @default("pending") // pending | won | lost | void
   placedReal      Boolean  @default(false)
   isDemo          Boolean  @default(false)
+  ledgerStatus    String? // null | legacy_unresolved — see BankrollEntry.ledgerStatus
   createdAt       DateTime @default(now())
 
   legs ParlayLeg[]
