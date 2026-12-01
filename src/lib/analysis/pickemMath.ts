@@ -442,8 +442,10 @@ export function boardRank(t: BoardTier, books: number | null, payout: number | n
 }
 
 /**
- * The board's call on one pick — the one rule behind green on the board, in
- * Analytics and in research:weekly. Unpriced when Underdog's payout wasn't
+ * The board's call on one pick — the value rule behind green on the board, in
+ * Analytics and in research:weekly. It does not see how the price was read:
+ * the board's tier (boardTier) and colour also stop a curve read short of
+ * green, while the research reports, which pass no source, still count one. Unpriced when Underdog's payout wasn't
  * entered: a blank is not the standard 1.87x (decided 2026-10-27 — all 36
  * graded "green" picks were green only on that default, and Underdog pays less
  * on many of those sides). Thin when fewer than three independent books priced

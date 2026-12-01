@@ -177,9 +177,10 @@ Underdog actually pays, and build slips. The step-by-step routine is in [GAMEDAY
   price, i.e. Underdog has mispriced the pick relative to the sharp market. **Not offered?** marks a prop Underdog doesn't carry; after 8 empty
   checks of a market the page tells you to stop paying for it.
 - **The board** (v2.0.0). Market-first: with a reliable books' price at the played line, that price
-  is the probability. Picks are **playable** (an entered payout the books' price beats by 2%),
-  **candidate** (no payout yet, a line no tougher than the books', books ≥ 53.5%) or **pass** —
-  the default. At most Max daily picks (10) make the board.
+  is the probability. Picks are **playable** (an entered payout the books' price beats by 2%, and
+  that price posted at the exact line by three agreeing book groups within 6 hours), **candidate**
+  (no payout yet, a line no tougher than the books', books ≥ 53.5%; or any price read off the curve
+  between posted lines) or **pass** — the default. At most Max daily picks (10) make the board.
 - **Suggested slips.** By default built only from picks whose **books' probability × payout ≥ 1**,
   so the edge doesn't rest on the model; when nothing qualifies the panel says to pass. A "The
   model" switch shows model-based slips for comparison, with a warning that the model has scored

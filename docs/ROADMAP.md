@@ -321,17 +321,39 @@ status (estimated / platform-confirmed) and intent (recommended / tracked / simu
 - Credits: one slate fetch at a time (lock), and the credit ledger counts as a previous fetch.
 
 **Open for Phase 3.**
-1. *Exact-line asymmetry.* One book at the played line is thin, but a curve read between posted lines
-   from a reliable market is not. Is a 1–2 group exact line better treated as thin (now), or as the
-   curve?
-2. *The 6-hour cap* is a reused number. What decision-time staleness actually hurts CLV? Measurable
-   from the odds store (closing vs. slate quotes by age).
+1. *Exact-line asymmetry.* One book at the played line is thin; since 2026-12-01 a curve read between
+   posted lines is capped at candidate too. Is a 1–2 group exact line better treated as thin (now), or
+   as a candidate like the curve?
+2. *The 6-hour cap* is a reused number. What decision-time staleness actually hurts CLV? Since
+   2026-12-01 `quoteAgeAtDecisionMs` on picks and slip legs records it at each real decision.
 3. *Reduced-tier payouts.* Collecting the payouts entered for *needs payout* slips would show whether
    Underdog's reduced tier is the product of the remaining legs' tags.
 4. *Calibration.* None of the three probability sources has been shown calibrated on outcomes; at
    −0.25% live skill (v2.0.0) and n≈400, a calibration study needs prospective shadow tracking.
 5. *Correlation.* Compare confirmed same-game multipliers against the product of tags to measure
    Underdog's correlation haircut, against QB_STACK_RHO 0.3.
+
+## December shadow run: two last tweaks, then frozen (2026-12-01)
+
+Two changes from the 2026-11-30 read-only diagnostics, then production behaviour is frozen while
+December's slates collect prospective data.
+
+- **Playable needs a three-group exact-line price.** On 347 settled NFL props (80 games) a curve read
+  between posted lines scored −0.0014 skill against a coin flip with a calibration slope of 0.30; three
+  agreeing groups at the exact line scored +0.0066 with a slope of 1.09. `boardTier` now takes the
+  read's source: a curve read is at most a *candidate* ("Curve-interpolated price (not 3-book exact
+  line)"), no current read (every quote past the 6 h cap) is a pass, and 1–2 group exact lines stay a
+  pass as before. The extrapolation guard is unchanged. Saving a slip re-checks every leg: RECOMMENDED
+  is kept only when all legs are current three-group exact lines, otherwise the slip is TRACKED (real)
+  or SIMULATED. Answers Phase 3 question 1 for curve reads; 1–2 group exact lines are still open.
+  *Not changed:* `boardVerdict`'s research "green" (Analytics, research:weekly) does not see the
+  source, so historical green counts are unchanged and can still include curve reads.
+- **Quote age at decision time is logged.** Every December forecast was scored straight after its
+  fetch, so the 1–3 h, 3–6 h and >6 h buckets were empty. `Pick` (on typing Underdog's line or
+  payout) and `ParlayLeg` (on saving) now store `decisionAt` and `quoteAgeAtDecisionMs`: the decision
+  time minus the oldest quote the 6 h cap checks (each book's main-line `lastUpdate`, else the fetch
+  time), measured before the cap drops anything, so ages past 6 h are recorded. Earlier rows are null;
+  nothing is backfilled. This is the data for Phase 3 question 2.
 
 ## Results so far
 

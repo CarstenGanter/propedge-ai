@@ -65,9 +65,13 @@ Click **Re-rank picks (free)**. Scores every stored prop and builds the board. N
 again any time you change a line.
 
 **What the board is** (v2.0.0, since 2026-11-20): only picks worth a look, in three tiers.
-**Playable** — you've entered Underdog's payout and the books' price beats it by 2%. **Candidate** —
-no payout yet, a line no tougher than the books', a real price, and the books at or above the standard
-break-even (53.5%). Everything else is a **pass**, collapsed under the table. Expect few or none;
+**Playable** — you've entered Underdog's payout, the books' price beats it by 2%, and that price is the
+books' own at your exact line: **three independent book groups** posted it, agree within 10 points, and
+quoted it within the last 6 hours (since 2026-12-01). **Candidate** — no payout yet, a line no tougher
+than the books', a real price, and the books at or above the standard break-even (53.5%); or a price read
+off the books' **curve between their posted lines**, labelled *Curve-interpolated price (not 3-book
+exact line)* — a candidate at most, whatever the payout. Everything else is a **pass**, collapsed under
+the table. Expect few or none;
 passing is the default. The board keeps at most **Max daily picks** (10), so a whole game — usually
 the night game — can miss it.
 
@@ -121,6 +125,10 @@ posted — an **alternate line** like Tory Horton Lower 14.5 against books at 2.
 the number is the curve stretched, not a price: it showed 85%, which is simply the cap the app's
 line-shift correction can reach, and on 2021–25 games that method overstated such Unders by 6–14 points.
 Alternate-line Unders are **off the table** until a model passes the test in the 2026-10-17 review.
+A price at a line no book posted, but between lines they did, is read off their curve: it's muted, not
+green, tagged **curve, not 3-book line**, and never Playable. On 347 settled NFL props (80 games) that
+read scored no better than a coin flip (−0.0014 skill, calibration slope 0.30), where three agreeing
+groups at the exact line scored +0.0066 with a slope of 1.09 (diagnostic, 2026-11-30).
 
 **The PrizePicks column** shows PrizePicks' line and the side the books favour there. PrizePicks
 pays the same multiplier whichever side you pick, so a stale line pays in full — that's the classic
@@ -169,6 +177,12 @@ Tick **I actually placed this slip on Underdog** if you really bet it — even w
 saved as *tracked*, not *recommended*, and every real entry belongs in the record. A slip you don't
 tick is *simulated*: it never marks picks as taken and never touches the bankroll or P/L. Each saved
 leg keeps the line, side and payout you entered, so changing a line later can't change how it settles.
+A slip with a curve-priced (or thin, or stale) leg still saves — as *tracked* if you placed it — but is
+never *recommended*: the server checks every leg's price when you save, whatever the panel said.
+
+For December's shadow run the app also records, with no extra clicks, how old the books' oldest quote
+was each time you type an Underdog line or payout and each time you save a slip (the 6-hour rule is
+being tested on those numbers). Older rows have none.
 
 ### 8. Closing lines and results — automatic now
 
