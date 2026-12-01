@@ -9,6 +9,7 @@ import { clipRecord } from "@/lib/analysis/probabilityModel";
 import { recommendedStake } from "@/lib/analysis/confidenceModel";
 import { getSettings } from "@/lib/settings";
 import { consensusOf, parseSnapshot, patchSnapshot } from "@/lib/marketSnapshot";
+import { decisionQuoteRecord } from "@/lib/decisionRead";
 
 /**
  * Store the line your pick'em app actually offers and re-score the pick against
@@ -110,6 +111,8 @@ export async function applyUnderdogLine(
       tagsJson: JSON.stringify([...tags]),
       modelVersion: SCORING_MODEL_VERSION,
       scoringProfile: settings.scoringProfile,
+      // Typing a line is a decision: record how old the books' quotes were (clearing one is not).
+      ...(underdogLine != null ? decisionQuoteRecord(marketDataJson, enteredAt) : {}),
     },
   });
 

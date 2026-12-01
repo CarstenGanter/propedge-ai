@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db/client";
 import { generatePicksForDate, type GenerationSummary } from "@/lib/generate";
+import { decisionQuoteRecord } from "@/lib/decisionRead";
 import { applyUnderdogLine } from "@/lib/applyUnderdogLine";
 import { todaySlate } from "@/lib/utils/dates";
 import { isEnteredPayout } from "@/lib/analysis/pickemMath";
@@ -90,12 +91,19 @@ export async function setUnderdogLines(
     // A payout is absolute per pick and above 1 (isEnteredPayout); anything else is refused, not stored.
     if (e.pickMultiplier != null && !isEnteredPayout(e.pickMultiplier)) ok = false;
     if (ok && e.pickMultiplier !== undefined) {
-      const pick = await prisma.pick.findUnique({ where: { id: e.pickId }, select: { playerPropId: true } });
+      const pick = await prisma.pick.findUnique({
+        where: { id: e.pickId },
+        select: { playerPropId: true, playerProp: { select: { marketDataJson: true } } },
+      });
       if (pick) {
         await prisma.playerProp.update({
           where: { id: pick.playerPropId },
           data: { underdogPickMultiplier: e.pickMultiplier },
         });
+        // Typing a payout is a decision: record how old the books' quotes were (clearing one is not).
+        if (e.pickMultiplier != null) {
+          await prisma.pick.update({ where: { id: e.pickId }, data: decisionQuoteRecord(pick.playerProp.marketDataJson, new Date()) });
+        }
       } else ok = false;
     }
     if (ok) {

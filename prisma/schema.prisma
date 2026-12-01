@@ -135,6 +135,11 @@ model Pick {
   entryProb          Float?
   closingProb        Float?
   closingCapturedAt  DateTime?
+  // When Underdog's line or payout was last typed for this pick, and how old the
+  // oldest cap-checked book quote was then (decisionRead.ts). Null on rows
+  // entered before 2026-12-01 — never backfilled.
+  decisionAt           DateTime?
+  quoteAgeAtDecisionMs Int?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -251,6 +256,10 @@ model ParlayLeg {
   predictionLogId       String? // PropPrediction.id of the forecast behind the leg
   // Why the leg was voided, when known: dnp | line_removed | unknown. Never guessed.
   voidReason            String?
+  // When the slip was saved, and how old the leg's oldest cap-checked book quote
+  // was then (decisionRead.ts). Null on legs saved before 2026-12-01.
+  decisionAt            DateTime?
+  quoteAgeAtDecisionMs  Int?
 }
 
 model AppSettings {

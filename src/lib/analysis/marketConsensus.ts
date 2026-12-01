@@ -265,6 +265,25 @@ export function selectMainLines(quotes: RawQuote[]): BookQuote[] {
   return out;
 }
 
+/**
+ * How old, at `asOf`, the oldest quote that buildConsensus's decision-time cap
+ * checks was: the books' main-line quotes (selectMainLines' "used"), by each
+ * one's own lastUpdate. Measured before the cap drops anything, so an age past
+ * MAX_QUOTE_AGE_MS is reported rather than hidden — the point is to measure the
+ * cap. Quotes after `asOf` are lookahead and ignored. Null when none qualify.
+ */
+export function oldestCapCheckedQuoteAgeMs(raw: RawQuote[], asOf: Date | number): number | null {
+  const at = typeof asOf === "number" ? asOf : asOf.getTime();
+  let oldest: number | null = null;
+  for (const q of selectMainLines(raw)) {
+    if (q.status !== "used" || !q.lastUpdate) continue;
+    const age = at - Date.parse(q.lastUpdate);
+    if (!Number.isFinite(age) || age < 0) continue;
+    if (oldest == null || age > oldest) oldest = age;
+  }
+  return oldest;
+}
+
 export function buildConsensus(
   propType: string,
   raw: RawQuote[],

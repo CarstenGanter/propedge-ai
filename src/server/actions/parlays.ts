@@ -6,7 +6,7 @@ import { playedLine } from "@/lib/settlement";
 import { recalcParlay } from "@/lib/settle";
 import { freezeLegContract, legSettlement } from "@/lib/legContract";
 import { capEntryIntent, normalizeEntryMeta } from "@/lib/analysis/entryIntent";
-import { decisionLineRead, isExactLineConsensus } from "@/lib/decisionRead";
+import { decisionLineRead, decisionQuoteRecord, isExactLineConsensus } from "@/lib/decisionRead";
 import { parlayPayout } from "@/lib/analysis/parlayCorrelation";
 import { todaySlate } from "@/lib/utils/dates";
 import { syncPickTakenFlags } from "@/lib/takenFlags";
@@ -55,7 +55,13 @@ export async function createParlay(input: {
       const contract = freezeLegContract(p, p.playerProp, forecast?.id ?? null);
       const exactLine = isExactLineConsensus(decisionLineRead(p.playerProp.marketDataJson, line, decisionAt));
       return {
-        row: { pickId: p.id, ...contract, status: legSettlement(contract, p.status as SettlementStatus, p.playerProp.actualResult) },
+        row: {
+          pickId: p.id,
+          ...contract,
+          status: legSettlement(contract, p.status as SettlementStatus, p.playerProp.actualResult),
+          // Quote age at saving, for testing the 6 h cap on December's slates.
+          ...decisionQuoteRecord(p.playerProp.marketDataJson, decisionAt),
+        },
         exactLine,
       };
     }),
