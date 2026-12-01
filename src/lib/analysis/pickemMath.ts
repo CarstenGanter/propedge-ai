@@ -361,6 +361,9 @@ export function lineRelation(direction: "OVER" | "UNDER", venueLine: number, boo
   return (direction === "OVER") === easierForOver ? "softer" : "tougher";
 }
 
+/** Why a curve-priced pick stops at candidate (boardTier). */
+export const CURVE_PRICE_LABEL = "Curve-interpolated price (not 3-book exact line)";
+
 export interface BoardTier {
   /** playable: priced and +EV. candidate: worth entering a payout for. pass: no edge. */
   tier: "playable" | "candidate" | "pass";
@@ -378,12 +381,26 @@ export interface BoardTier {
  * 38%) and the books already clear the standard pick's break-even (1/1.87 =
  * 53.5%); typing the payout then makes it playable or a pass, and a nerfed
  * payout raises the bar.
+ *
+ * Playable needs the books' own price at the line played (source EXACT_LINE,
+ * which `reliable` then requires to be three agreeing groups). A curve read
+ * between posted lines is at most a candidate, labelled CURVE_PRICE_LABEL: on
+ * 347 settled NFL props it scored −0.0014 skill against a coin flip with a 0.30
+ * calibration slope, where three-group exact lines scored +0.0066 and 1.09
+ * (diagnostic of 2026-11-30). No read at all (source null: every quote past the
+ * decision-time cap, or no books' snapshot) is a pass, whatever price was stored
+ * when the pick was scored.
  */
 export function boardTier(p: {
   books: number | null;
   payout: number | null | undefined;
   reliable?: boolean | null;
   priced?: boolean | null;
+  /**
+   * How the books' number was read at the line played, at the decision time:
+   * their posted price, the curve between posted lines, or null for no current read.
+   */
+  source: "EXACT_LINE" | "CURVE" | null;
   direction: "OVER" | "UNDER";
   underdogLine: number | null;
   booksLine: number | null;
@@ -392,13 +409,21 @@ export function boardTier(p: {
   if (p.books == null) return pass("no books' price");
   if (p.underdogLine == null || p.booksLine == null) return pass("no Underdog line to judge");
   if (p.reliable === false || p.priced === false) return pass("thin price (too few books, or beyond the lines they posted)");
+  if (p.source == null) return pass("no current books' price at this line");
+  const curve = p.source === "CURVE";
   const verdict = boardVerdict(p);
-  if (verdict === "edge") return { tier: "playable", reason: `+EV: books ${(p.books * 100).toFixed(1)}% × ${p.payout}x = ${(p.books * p.payout!).toFixed(3)}` };
+  const value = `books ${(p.books * 100).toFixed(1)}% × ${p.payout}x = ${(p.books * p.payout!).toFixed(3)}`;
+  if (verdict === "edge") {
+    return curve ? { tier: "candidate", reason: `${CURVE_PRICE_LABEL}: ${value}, never Playable` } : { tier: "playable", reason: `+EV: ${value}` };
+  }
   if (verdict === "unpriced") {
     if (lineRelation(p.direction, p.underdogLine, p.booksLine) === "tougher") return pass("Underdog's line is tougher than the books'");
     const bar = pickBreakEven(null);
     return p.books >= bar
-      ? { tier: "candidate", reason: `enter Underdog's payout: books ${(p.books * 100).toFixed(1)}% vs ${(bar * 100).toFixed(1)}% standard break-even` }
+      ? {
+          tier: "candidate",
+          reason: `${curve ? `${CURVE_PRICE_LABEL}; ` : ""}enter Underdog's payout: books ${(p.books * 100).toFixed(1)}% vs ${(bar * 100).toFixed(1)}% standard break-even`,
+        }
       : pass("books below the standard break-even", `books ${(p.books * 100).toFixed(1)}% is below the ${(bar * 100).toFixed(1)}% standard break-even`);
   }
   return pass("no edge at the entered payout", `no edge at ${p.payout}x: value ${(p.books * p.payout!).toFixed(3)} is below ${VALUE_MARGIN.toFixed(2)}`);

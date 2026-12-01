@@ -18,7 +18,7 @@ describe("onePerPlayer", () => {
 });
 
 describe("compareRank with boardTier/boardRank", () => {
-  const base = { reliable: true, priced: true, direction: "OVER" as const, booksLine: 40.5 };
+  const base = { reliable: true, priced: true, source: "EXACT_LINE" as const, direction: "OVER" as const, booksLine: 40.5 };
   const pick = (name: string, books: number, payout: number | null, underdogLine = 40.5) => {
     const t = boardTier({ ...base, books, payout, underdogLine });
     return { name, t, key: boardRank(t, books, payout) };

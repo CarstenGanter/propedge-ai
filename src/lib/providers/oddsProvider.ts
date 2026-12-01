@@ -45,6 +45,7 @@ export const liveOddsProvider: OddsProvider = {
                 // agreeing groups; a curve read needs the whole market reliable
                 // and the line within what the books posted.
                 reliable: read!.reliable,
+                lineSource: read!.source,
               }
             : // Quotes but none current: the stored price is stale, so it cannot price the line.
               parseSnapshot(prop.marketDataJson)?.consensus

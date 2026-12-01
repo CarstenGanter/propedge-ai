@@ -8,12 +8,12 @@ import { Button } from "@/components/ui/button";
 import { setUnderdogAvailability, setUnderdogLines, type UnderdogLineEntry } from "@/server/actions/picks";
 import { cn } from "@/lib/utils/cn";
 import type { SerializedPick } from "@/lib/dto";
-import { boardTier, boardVerdict, isEnteredPayout, pickBreakEven, PRIZEPICKS_LEG_BAR, STANDARD_PICK_PAYOUT, valueVerdict, VALUE_MARGIN, type BoardTier } from "@/lib/analysis/pickemMath";
+import { boardTier, boardVerdict, CURVE_PRICE_LABEL, isEnteredPayout, pickBreakEven, PRIZEPICKS_LEG_BAR, STANDARD_PICK_PAYOUT, valueVerdict, VALUE_MARGIN, type BoardTier } from "@/lib/analysis/pickemMath";
 
 const TIER_ORDER: Record<BoardTier["tier"], number> = { playable: 0, candidate: 1, pass: 2 };
 const TIER_TITLE: Record<BoardTier["tier"], string> = {
   playable: "Playable — +EV at the payout entered",
-  candidate: "Candidates — enter Underdog's payout to judge them",
+  candidate: "Candidates — enter Underdog's payout to judge them (curve-priced picks stop here)",
   pass: "Pass / no edge",
 };
 
@@ -24,6 +24,7 @@ function tierOf(p: SerializedPick): BoardTier {
     payout: p.prop.underdogPickMultiplier,
     reliable: p.prop.marketReliable,
     priced: p.prop.underdogRead?.priced,
+    source: p.prop.marketSource,
     direction: p.prop.direction,
     underdogLine: p.prop.underdogLine,
     booksLine: p.prop.marketLine ?? p.prop.line,
@@ -347,7 +348,9 @@ function NeedsCell({ pick, tagRaw }: { pick: SerializedPick; tagRaw: string }) {
   const books = pick.marketProb;
   const fewBooks = pick.prop.marketReliable === false;
   const beyondBooks = pick.prop.underdogRead?.priced === false;
-  const thin = fewBooks || beyondBooks;
+  // A curve read between posted lines is never Playable (boardTier), so it is never shown green either.
+  const curve = !fewBooks && !beyondBooks && pick.prop.marketSource === "CURVE";
+  const thin = fewBooks || beyondBooks || curve;
   const model = pick.scoringProfile === "distribution" ? pick.confidenceScore / 100 : null;
   const board = boardVerdict({ books, payout, reliable: pick.prop.marketReliable, priced: pick.prop.underdogRead?.priced });
   const verdict = board === "unpriced" || board === "thin" ? null : board;
@@ -356,6 +359,7 @@ function NeedsCell({ pick, tagRaw }: { pick: SerializedPick; tagRaw: string }) {
     (books != null ? ` Books: ${(books * 100).toFixed(1)}%${need != null ? ` (value ${(books / need).toFixed(3)})` : ""}.` : " No books' price for this line.") +
     (fewBooks ? " Fewer than three independent books priced it — too thin to call an edge." : "") +
     (beyondBooks ? " Underdog's line is beyond any line the books posted, so this is the curve extrapolated, not a price — never an edge." : "") +
+    (curve ? ` ${CURVE_PRICE_LABEL}: read off the curve between the lines the books posted, which has scored no better than a coin flip — never Playable.` : "") +
     (model != null ? ` Model: ${(model * 100).toFixed(0)}%.` : "") +
     marketNote(pick.prop.marketFeatures) +
     ` Green needs value ≥ ${VALUE_MARGIN.toFixed(2)}; amber is break-even.`;
@@ -382,6 +386,7 @@ function NeedsCell({ pick, tagRaw }: { pick: SerializedPick; tagRaw: string }) {
         {/* A thin price read beside a short Needs looks like an edge (Herbert O44.5, 2026-11-15: Needs 12.7%, books ~16.4% — extrapolated 27 yards past the books). Say what it is. */}
         {books != null && beyondBooks && <span className="ml-1 text-2xs uppercase tracking-wide text-warning">beyond books — no price</span>}
         {books != null && !beyondBooks && fewBooks && <span className="ml-1 text-2xs uppercase tracking-wide text-warning">too few books</span>}
+        {books != null && curve && <span className="ml-1 text-2xs uppercase tracking-wide text-warning">curve, not 3-book line</span>}
       </td>
     </>
   );

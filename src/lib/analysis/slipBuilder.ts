@@ -234,6 +234,7 @@ export function buildSuggestedSlips(
             books: c.marketProb ?? null,
             payout: c.pickMultiplier,
             reliable: c.marketReliable,
+            source: c.marketSource ?? null,
             direction: c.direction,
             underdogLine: c.line,
             booksLine: c.booksLine ?? c.line,

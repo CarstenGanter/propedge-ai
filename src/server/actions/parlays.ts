@@ -5,7 +5,8 @@ import { prisma } from "@/lib/db/client";
 import { playedLine } from "@/lib/settlement";
 import { recalcParlay } from "@/lib/settle";
 import { freezeLegContract, legSettlement } from "@/lib/legContract";
-import { normalizeEntryMeta } from "@/lib/analysis/entryIntent";
+import { capEntryIntent, normalizeEntryMeta } from "@/lib/analysis/entryIntent";
+import { decisionLineRead, isExactLineConsensus } from "@/lib/decisionRead";
 import { parlayPayout } from "@/lib/analysis/parlayCorrelation";
 import { todaySlate } from "@/lib/utils/dates";
 import { syncPickTakenFlags } from "@/lib/takenFlags";
@@ -39,6 +40,7 @@ export async function createParlay(input: {
   const multiplier = input.payoutMultiplier > 0 ? input.payoutMultiplier : 1;
   const { projectedPayout } = parlayPayout(stake, multiplier);
   const date = input.date ?? todaySlate();
+  const decisionAt = new Date();
 
   // Freeze each leg's contract as entered: settlement grades these, never the
   // live prop, so a line re-entered later cannot change this slip.
@@ -51,9 +53,16 @@ export async function createParlay(input: {
         select: { id: true },
       });
       const contract = freezeLegContract(p, p.playerProp, forecast?.id ?? null);
-      return { pickId: p.id, ...contract, status: legSettlement(contract, p.status as SettlementStatus, p.playerProp.actualResult) };
+      const exactLine = isExactLineConsensus(decisionLineRead(p.playerProp.marketDataJson, line, decisionAt));
+      return {
+        row: { pickId: p.id, ...contract, status: legSettlement(contract, p.status as SettlementStatus, p.playerProp.actualResult) },
+        exactLine,
+      };
     }),
   );
+  // Recommended only when every leg is Playable-grade at the moment of saving.
+  const meta = normalizeEntryMeta({ placedReal: Boolean(input.placedReal), quoteStatus: input.quoteStatus, entryIntent: input.entryIntent });
+  const entryIntent = capEntryIntent(meta.entryIntent, legs.every((l) => l.exactLine));
 
   const parlay = await prisma.parlay.create({
     data: {
@@ -64,8 +73,9 @@ export async function createParlay(input: {
       projectedPayout,
       placedReal: Boolean(input.placedReal),
       isDemo: picks.every((p) => p.isDemo),
-      ...normalizeEntryMeta({ placedReal: Boolean(input.placedReal), quoteStatus: input.quoteStatus, entryIntent: input.entryIntent }),
-      legs: { create: legs },
+      ...meta,
+      entryIntent,
+      legs: { create: legs.map((l) => l.row) },
     },
     include: { legs: true },
   });

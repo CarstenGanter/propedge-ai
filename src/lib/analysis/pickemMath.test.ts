@@ -3,6 +3,7 @@ import {
   boardRank,
   boardTier,
   boardVerdict,
+  CURVE_PRICE_LABEL,
   isEnteredPayout,
   lineRelation,
   breakEvenPerLeg,
@@ -290,7 +291,7 @@ describe("lineRelation", () => {
 });
 
 describe("boardTier", () => {
-  const base = { reliable: true, priced: true, direction: "OVER" as const, booksLine: 40.5, underdogLine: 40.5 };
+  const base = { reliable: true, priced: true, source: "EXACT_LINE" as const, direction: "OVER" as const, booksLine: 40.5, underdogLine: 40.5 };
 
   it("is playable only at an entered payout the books beat by the margin", () => {
     expect(boardTier({ ...base, books: 0.56, payout: 1.87 }).tier).toBe("playable"); // 1.047
@@ -330,9 +331,38 @@ describe("boardTier", () => {
   });
 });
 
+describe("boardTier on a curve read between the books' posted lines", () => {
+  const base = { reliable: true, priced: true, source: "CURVE" as const, direction: "OVER" as const, booksLine: 40.5, underdogLine: 41.5 };
+
+  it("stays a candidate, labelled, even at a payout far past the margin", () => {
+    const t = boardTier({ ...base, books: 0.6, payout: 2.5 }); // value 1.5
+    expect(t.tier).toBe("candidate");
+    expect(t.reason).toContain(CURVE_PRICE_LABEL);
+    // The same price at the books' own line is playable.
+    expect(boardTier({ ...base, source: "EXACT_LINE", books: 0.6, payout: 2.5 }).tier).toBe("playable");
+  });
+
+  it("is labelled as a candidate before its payout is entered, and passes on no edge like any pick", () => {
+    // A softer Over (39.5 against the books' 40.5), so only the curve label is at issue.
+    const t = boardTier({ ...base, underdogLine: 39.5, books: 0.6, payout: null });
+    expect(t.tier).toBe("candidate");
+    expect(t.reason).toContain(CURVE_PRICE_LABEL);
+    expect(boardTier({ ...base, books: 0.5, payout: 1.87 }).passWhy).toBe("no edge at the entered payout");
+  });
+
+  it("is untouched by the extrapolation guard, which still passes a line beyond what the books posted", () => {
+    expect(boardTier({ ...base, priced: false, books: 0.6, payout: 2.5 }).tier).toBe("pass");
+  });
+
+  it("passes with no current read at all (every quote past the cap), whatever price was stored", () => {
+    const t = boardTier({ ...base, source: null, reliable: null, books: 0.6, payout: 2.5 });
+    expect(t).toMatchObject({ tier: "pass", passWhy: "no current books' price at this line" });
+  });
+});
+
 describe("boardRank", () => {
   it("ranks playable by expected value, ahead of every candidate", () => {
-    const base = { reliable: true, priced: true, direction: "OVER" as const, booksLine: 40.5, underdogLine: 39.5 };
+    const base = { reliable: true, priced: true, source: "EXACT_LINE" as const, direction: "OVER" as const, booksLine: 40.5, underdogLine: 39.5 };
     const play = boardTier({ ...base, books: 0.56, payout: 1.87 });
     const cand = boardTier({ ...base, books: 0.65, payout: null });
     expect(boardRank(play, 0.56, 1.87)[0]).toBeGreaterThan(boardRank(cand, 0.65, null)[0]);

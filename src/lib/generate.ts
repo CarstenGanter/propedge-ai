@@ -202,6 +202,8 @@ export async function generatePicksForDate(date: string): Promise<GenerationSumm
     entryProb: number | null;
     /** At least three independent books priced it, at a line within what they posted. */
     reliable: boolean;
+    /** The books' price at the line played, or the curve between their lines; null with no current read. */
+    lineSource: "EXACT_LINE" | "CURVE" | null;
   }
   const candidates: Candidate[] = [];
 
@@ -321,7 +323,7 @@ export async function generatePicksForDate(date: string): Promise<GenerationSumm
 
     // Entry line for CLV: no-vig probability of the chosen side at pick time.
     const entryProb = clvEntryProb(bundle.market?.probOverAtLine ?? bundle.market?.noVigProbOver, prop.direction as Direction);
-    candidates.push({ prop, analysis, entryProb, reliable: bundle.market?.reliable !== false });
+    candidates.push({ prop, analysis, entryProb, reliable: bundle.market?.reliable !== false, lineSource: bundle.market?.lineSource ?? null });
   }
 
   if (forecasts.length > 0) await prisma.propPrediction.createMany({ data: forecasts });
@@ -339,6 +341,7 @@ export async function generatePicksForDate(date: string): Promise<GenerationSumm
           books: c.analysis.marketProbability ?? null,
           payout: c.prop.underdogPickMultiplier,
           reliable: c.reliable,
+          source: c.lineSource,
           direction: c.prop.direction as Direction,
           underdogLine: c.prop.underdogLine,
           booksLine: c.prop.line,

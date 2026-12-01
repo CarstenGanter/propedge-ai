@@ -40,6 +40,15 @@ export function isRecommended(econ: { verdict: string; overconfident: boolean },
   return source === "books" && econ.verdict === "positive" && !econ.overconfident;
 }
 
+/**
+ * RECOMMENDED needs every leg priced by three agreeing books at its exact line
+ * (Playable on the board). A slip with any curve-priced, thin or unpriced leg
+ * is still saved, as a tracked real entry; the client's claim is not trusted.
+ */
+export function capEntryIntent(intent: EntryIntent | null, everyLegExactLine: boolean): EntryIntent | null {
+  return intent === "RECOMMENDED" && !everyLegExactLine ? "TRACKED_NEGATIVE_EV" : intent;
+}
+
 export function entryIntentFor(p: { placedReal: boolean; recommended: boolean }): EntryIntent {
   if (!p.placedReal) return "SIMULATED";
   return p.recommended ? "RECOMMENDED" : "TRACKED_NEGATIVE_EV";

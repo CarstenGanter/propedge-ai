@@ -43,6 +43,8 @@ function cand(
     // Underdog's payout entered at the standard price unless a test says
     // otherwise: on the market basis an unpriced pick is never an edge.
     pickMultiplier: 1.87,
+    // The books' own price at the line, unless a test says otherwise: only that is Playable.
+    marketSource: "EXACT_LINE",
   };
 }
 
@@ -392,5 +394,18 @@ describe("sharedExposure", () => {
     expect(r.players).toEqual([{ name: "Kimani Vidal", slips: [2, 3] }]);
     expect(r.games).toEqual([{ gameKey: "g1", slips: [2, 3] }]);
     expect(sharedExposure([{ size: 2, legs: [leg("A", "g1"), leg("B", "g2")] }])).toEqual({ players: [], games: [] });
+  });
+});
+
+describe("a curve-priced leg", () => {
+  it("never enters a suggested slip on the books' numbers, however well it pays", () => {
+    const legs = [
+      { ...cand("a", "A One", "KC", "BUF", 60), pickMultiplier: 2.5 },
+      { ...cand("b", "B Two", "BUF", "KC", 60), pickMultiplier: 2.5, marketSource: "CURVE" as const },
+      { ...cand("c", "C Three", "DAL", "NYG", 60), pickMultiplier: 2.5 },
+    ];
+    const slips = buildSuggestedSlips(legs, [2]);
+    expect(slips.length).toBeGreaterThan(0);
+    for (const s of slips) expect(s.legs.map((l) => l.pickId)).not.toContain("b");
   });
 });

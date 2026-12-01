@@ -309,6 +309,8 @@ export interface MarketContext {
   atLine?: number;
   /** At least three independent pricing sources behind the market. */
   reliable?: boolean;
+  /** How `probOverAtLine` was read: a line the books posted, or the curve between them. */
+  lineSource?: "EXACT_LINE" | "CURVE";
   source: string;
   isDemo?: boolean;
 }
