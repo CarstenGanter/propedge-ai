@@ -8,7 +8,19 @@ import { Button } from "@/components/ui/button";
 import { setUnderdogAvailability, setUnderdogLines, type UnderdogLineEntry } from "@/server/actions/picks";
 import { cn } from "@/lib/utils/cn";
 import type { SerializedPick } from "@/lib/dto";
-import { boardTier, boardVerdict, CURVE_PRICE_LABEL, isEnteredPayout, pickBreakEven, PRIZEPICKS_LEG_BAR, STANDARD_PICK_PAYOUT, valueVerdict, VALUE_MARGIN, type BoardTier } from "@/lib/analysis/pickemMath";
+import {
+  boardTier,
+  boardVerdict,
+  CURVE_PRICE_LABEL,
+  isEnteredPayout,
+  pickBreakEven,
+  PRIZEPICKS_FIVE_FLEX_BAR,
+  PRIZEPICKS_LEG_BAR,
+  STANDARD_PICK_PAYOUT,
+  valueVerdict,
+  VALUE_MARGIN,
+  type BoardTier,
+} from "@/lib/analysis/pickemMath";
 
 const TIER_ORDER: Record<BoardTier["tier"], number> = { playable: 0, candidate: 1, pass: 2 };
 const TIER_TITLE: Record<BoardTier["tier"], string> = {
@@ -75,11 +87,14 @@ export function UnderdogLineTable({ picks }: { picks: SerializedPick[] }) {
   const tiered = picks.map((p) => ({ p, t: tierOf(p) })).sort((a, b) => TIER_ORDER[a.t.tier] - TIER_ORDER[b.t.tier]);
   const tierCount = (tier: BoardTier["tier"]) => tiered.filter((x) => x.t.tier === tier).length;
   const [showPass, setShowPass] = React.useState(false);
+  const [ppMode, setPpMode] = React.useState<"flex5" | "power5">("flex5");
   const absent = picks.filter((p) => p.prop.underdogAvailable === false).length;
+  const ppBar = ppMode === "flex5" ? PRIZEPICKS_FIVE_FLEX_BAR : PRIZEPICKS_LEG_BAR;
+  const ppVal = (pp: NonNullable<SerializedPick["prop"]["prizePicks"]>) => (ppMode === "flex5" ? pp.flexValue : pp.value);
   // Surface reliable PrizePicks fixed-multiplier +EV lines directly so they never hide under Underdog's Pass tier.
   const prizePicksEdges = picks.filter((p) => {
     const pp = p.prop.prizePicks;
-    return pp != null && p.prop.marketReliable !== false && pp.priced && valueVerdict(pp.value) === "edge";
+    return pp != null && p.prop.marketReliable !== false && pp.priced && valueVerdict(ppVal(pp)) === "edge";
   });
 
   function markAvailability(pickId: string, available: boolean | null) {
@@ -168,14 +183,30 @@ export function UnderdogLineTable({ picks }: { picks: SerializedPick[] }) {
             <div className="rounded-xl border border-success/30 bg-success/[0.07] p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-success">
-                  PrizePicks Fixed-Payout +EV Spotlight (clears {(PRIZEPICKS_LEG_BAR * 100).toFixed(1)}% bar by +2%+)
+                  PrizePicks {ppMode === "flex5" ? "5-Flex" : "5-Power"} +EV Spotlight (clears {(ppBar * 100).toFixed(2)}% bar by +2%+)
                 </p>
-                <span className="font-mono text-[11px] text-muted-foreground">No per-pick multiplier entry needed</span>
+                <div className="flex items-center gap-1 text-[11px]">
+                  {(["flex5", "power5"] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setPpMode(m)}
+                      className={cn(
+                        "rounded border px-2 py-0.5 font-mono transition-colors",
+                        ppMode === m
+                          ? "border-success/50 bg-success/20 text-foreground"
+                          : "border-border text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {m === "flex5" ? "5-Flex (54.3%)" : "5-Power (54.9%)"}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
                 {prizePicksEdges.map((p) => {
                   const pp = p.prop.prizePicks!;
-                  const evPct = (pp.value - 1) * 100;
+                  const evPct = (ppVal(pp) - 1) * 100;
                   return (
                     <div
                       key={p.id}
@@ -184,7 +215,10 @@ export function UnderdogLineTable({ picks }: { picks: SerializedPick[] }) {
                       <div className="min-w-0">
                         <div className="truncate font-semibold text-foreground">{p.prop.playerName}</div>
                         <div className="font-mono text-[11px] text-muted-foreground">
-                          {pp.direction === "OVER" ? "More" : "Less"} {pp.line} {p.prop.propType}
+                          {pp.direction === "OVER" ? "More" : "Less"} {pp.line} {p.prop.propType} ·{" "}
+                          <span className={pp.source === "EXACT_LINE" ? "text-success" : "text-warning"}>
+                            {pp.source === "EXACT_LINE" ? "3-Book Exact" : "Curve"}
+                          </span>
                         </div>
                       </div>
                       <div className="shrink-0 text-right font-mono">
@@ -209,7 +243,18 @@ export function UnderdogLineTable({ picks }: { picks: SerializedPick[] }) {
                   <th className="pb-2 pr-3 text-right font-medium" title={`What Underdog pays for the side shown under Pick — Higher and Lower pay differently, so enter the one for that side (e.g. 1.71). Blank = unpriced: never green until it is entered. Entering it fixes the pick to that side.`}>Payout</th>
                   <th className="pb-2 pr-3 text-right font-medium" title="Hit rate this pick needs to be worth its payout: 1 ÷ payout.">Needs</th>
                   <th className="pb-2 pr-3 text-right font-medium" title="The sportsbooks' own no-vig probability for this side at your line. Green when it beats Needs.">Books</th>
-                  <th className="pb-2 pr-3 text-right font-medium" title={`PrizePicks' line from the feed, and the books' probability for the side they favour there. PrizePicks pays the same either way, so a stale line pays in full; green when it clears the ${(PRIZEPICKS_LEG_BAR * 100).toFixed(1)}% a leg its 5-pick Power Play needs, by the ${Math.round((VALUE_MARGIN - 1) * 100)}% margin.`}>PrizePicks</th>
+                  <th
+                    className="pb-2 pr-3 text-right font-medium"
+                    title={`PrizePicks' line from the feed, and the books' probability for the side they favour there. Click to toggle 5-Flex (${(PRIZEPICKS_FIVE_FLEX_BAR * 100).toFixed(2)}% bar) vs 5-Power (${(PRIZEPICKS_LEG_BAR * 100).toFixed(2)}% bar).`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setPpMode((m) => (m === "flex5" ? "power5" : "flex5"))}
+                      className="cursor-pointer underline decoration-dotted underline-offset-4 hover:text-foreground"
+                    >
+                      PP ({ppMode === "flex5" ? "5-Flex" : "5-Pwr"})
+                    </button>
+                  </th>
                   <th className="pb-2 text-right font-medium">On Underdog?</th>
                 </tr>
               </thead>
@@ -311,7 +356,7 @@ export function UnderdogLineTable({ picks }: { picks: SerializedPick[] }) {
                         />
                       </td>
                       <NeedsCell pick={p} tagRaw={tagDraft[p.id] ?? ""} />
-                      <PrizePicksCell pick={p} />
+                      <PrizePicksCell pick={p} mode={ppMode} />
                       <td className="py-2 text-right">
                         <button
                           type="button"
@@ -446,17 +491,19 @@ function NeedsCell({ pick, tagRaw }: { pick: SerializedPick; tagRaw: string }) {
  * multiplier is the same whichever side you pick, so the value is simply the
  * books' probability over its per-leg bar.
  */
-function PrizePicksCell({ pick }: { pick: SerializedPick }) {
+function PrizePicksCell({ pick, mode }: { pick: SerializedPick; mode: "flex5" | "power5" }) {
   const pp = pick.prop.prizePicks;
   if (!pp) return <td className="py-2 pr-3 text-right text-muted-foreground">—</td>;
-  const verdict = pick.prop.marketReliable === false || !pp.priced ? null : valueVerdict(pp.value);
+  const val = mode === "flex5" ? pp.flexValue : pp.value;
+  const bar = mode === "flex5" ? PRIZEPICKS_FIVE_FLEX_BAR : PRIZEPICKS_LEG_BAR;
+  const verdict = pick.prop.marketReliable === false || !pp.priced ? null : valueVerdict(val);
   return (
     <td
       className={cn(
         "py-2 pr-3 text-right tabular-nums",
         verdict === "edge" ? "font-medium text-success" : verdict === "break-even" ? "text-warning" : "text-muted-foreground",
       )}
-      title={`PrizePicks line ${pp.line}. Books give ${pp.direction === "OVER" ? "More" : "Less"} ${(pp.prob * 100).toFixed(1)}% there (ties refunded); its 5-pick Power Play needs ${(PRIZEPICKS_LEG_BAR * 100).toFixed(1)}% a leg. Value ${pp.value.toFixed(3)}.${pp.gapSigma != null ? ` ${pp.gapSigma >= 0 ? "+" : ""}${pp.gapSigma.toFixed(2)}σ from the books' line for that side.` : ""}${pp.priced ? "" : " Beyond any line the books posted — extrapolated, not a price."}`}
+      title={`PrizePicks line ${pp.line}. Books give ${pp.direction === "OVER" ? "More" : "Less"} ${(pp.prob * 100).toFixed(1)}% there (${pp.source === "EXACT_LINE" ? "3-book exact line" : "curve-interpolated"}, ties refunded); ${mode === "flex5" ? "5-Pick Flex" : "5-Pick Power"} needs ${(bar * 100).toFixed(2)}% a leg. Value ${val.toFixed(3)}.${pp.gapSigma != null ? ` ${pp.gapSigma >= 0 ? "+" : ""}${pp.gapSigma.toFixed(2)}σ from the books' line for that side.` : ""}${pp.priced ? "" : " Beyond any line the books posted — extrapolated, not a price."}`}
     >
       {pp.direction === "OVER" ? "More" : "Less"} {pp.line} · {pp.priced ? "" : "~"}{(pp.prob * 100).toFixed(0)}%
     </td>

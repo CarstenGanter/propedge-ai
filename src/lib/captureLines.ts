@@ -9,6 +9,7 @@ import { todaySlate } from "@/lib/utils/dates";
 import { toNflSlateDate } from "@/lib/nfl/slate";
 import { pickByName } from "@/lib/utils/playerName";
 import { sideProbsAtLine } from "@/lib/analysis/quoteHistory";
+import { pricedAt } from "@/lib/analysis/marketConsensus";
 import { consensusOf, parseSnapshot } from "@/lib/marketSnapshot";
 import { saveQuotes } from "@/lib/oddsStore";
 import { playedLine } from "@/lib/settlement";
@@ -137,12 +138,14 @@ export async function captureClosingLines(opts?: {
         if (!np) continue;
         const line = playedLine(pp.line, pp.underdogLine);
         if (np.consensus) {
-          // Entry and close both at the line played now: the entry from the
-          // quotes stored on the prop (the gameday fetch), the close from this
-          // fetch. The entry recorded when the board was built may sit at
-          // another line if the Underdog line was typed afterwards.
+          // Never write an extrapolated curve guess as a real closing line:
+          // if the played line sits beyond every line the closing books posted
+          // (e.g. an Underdog alternate line 5+ yards past the books), moving
+          // off the curve measures model extrapolation, not market movement.
+          if (!pricedAt(np.consensus, line)) continue;
+          const entryConsensus = consensusOf(parseSnapshot(pp.marketDataJson));
           const { entryProb, closingProb } = sideProbsAtLine(
-            consensusOf(parseSnapshot(pp.marketDataJson)),
+            entryConsensus && pricedAt(entryConsensus, line) ? entryConsensus : null,
             np.consensus,
             line,
             pp.direction as Direction,

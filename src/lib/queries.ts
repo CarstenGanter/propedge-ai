@@ -14,6 +14,9 @@ import {
 import type { BankrollRecord, PickRecord, TeamRecordInput } from "@/lib/analytics";
 import type { LineEdgeInput } from "@/lib/analysis/lineEdge";
 import { entryCategory } from "@/lib/ledger";
+import { pricedAt } from "@/lib/analysis/marketConsensus";
+import { consensusOf, parseSnapshot } from "@/lib/marketSnapshot";
+import { playedLine } from "@/lib/settlement";
 import type { Direction, SettlementStatus, TeamStatus, WagerStatus } from "@/types";
 
 export interface PropModelInput {
@@ -21,6 +24,8 @@ export interface PropModelInput {
   confidenceScore: number;
   entryProb: number | null;
   closingProb: number | null;
+  /** False when the played line sits beyond every line the books posted (extrapolated curve — excluded from CLV). */
+  linePriced: boolean;
   sport: string;
   /** Only "distribution" picks carry a confidence that is a real probability. */
   scoringProfile: string;
@@ -65,17 +70,30 @@ export async function getAllPickRecords(): Promise<PickRecord[]> {
 /** Per-pick inputs for calibration (confidence vs. hit) and CLV (entry vs. closing). */
 export async function getPropModelInputs(): Promise<PropModelInput[]> {
   const picks = await prisma.pick.findMany({
-    select: { status: true, confidenceScore: true, entryProb: true, closingProb: true, scoringProfile: true, modelVersion: true, playerProp: { select: { sport: true } } },
+    select: {
+      status: true,
+      confidenceScore: true,
+      entryProb: true,
+      closingProb: true,
+      scoringProfile: true,
+      modelVersion: true,
+      playerProp: { select: { sport: true, line: true, underdogLine: true, marketDataJson: true } },
+    },
   });
-  return picks.map((p) => ({
-    status: p.status as SettlementStatus,
-    confidenceScore: p.confidenceScore,
-    entryProb: p.entryProb,
-    closingProb: p.closingProb,
-    sport: p.playerProp.sport,
-    scoringProfile: p.scoringProfile,
-    modelVersion: p.modelVersion,
-  }));
+  return picks.map((p) => {
+    const consensus = consensusOf(parseSnapshot(p.playerProp.marketDataJson));
+    const line = playedLine(p.playerProp.line, p.playerProp.underdogLine);
+    return {
+      status: p.status as SettlementStatus,
+      confidenceScore: p.confidenceScore,
+      entryProb: p.entryProb,
+      closingProb: p.closingProb,
+      linePriced: consensus ? pricedAt(consensus, line) : true,
+      sport: p.playerProp.sport,
+      scoringProfile: p.scoringProfile,
+      modelVersion: p.modelVersion,
+    };
+  });
 }
 
 export async function getPendingPicks(): Promise<SerializedPick[]> {

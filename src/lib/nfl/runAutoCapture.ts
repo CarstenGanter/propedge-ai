@@ -3,6 +3,9 @@ import { prisma } from "@/lib/db/client";
 import { captureClosingLines } from "@/lib/captureLines";
 import { cacheGet, cacheSet, releaseLock, tryAcquireLock } from "@/lib/providerCache";
 import { teamsMatch } from "@/lib/utils/teamName";
+import { pricedAt } from "@/lib/analysis/marketConsensus";
+import { consensusOf, parseSnapshot } from "@/lib/marketSnapshot";
+import { playedLine } from "@/lib/settlement";
 import { toNflSlateDate } from "./slate";
 import { decideCapture, type UncapturedGame } from "./autoCapture";
 
@@ -10,7 +13,7 @@ const LOCK_KEY = "lock:closing-capture";
 const LOCK_TTL_MS = 10 * 60_000;
 const attemptedKey = (date: string) => `capture:attempted:${date}`;
 
-/** Games on the slate that still hold a pick with no closing line, from the picks themselves. */
+/** Games on the slate that still hold a priceable pick with no closing line, from the picks themselves. */
 async function uncapturedGames(date: string): Promise<UncapturedGame[]> {
   const picks = await prisma.pick.findMany({
     where: {
@@ -20,13 +23,22 @@ async function uncapturedGames(date: string): Promise<UncapturedGame[]> {
       closingProb: null,
       playerProp: { sport: "NFL", source: "The Odds API" },
     },
-    select: { playerProp: { select: { gameId: true, gameStartTime: true, team: true, opponent: true } } },
+    select: {
+      placedReal: true,
+      playerProp: {
+        select: { gameId: true, gameStartTime: true, team: true, opponent: true, line: true, underdogLine: true, marketDataJson: true },
+      },
+    },
   });
   const byGame = new Map<string, UncapturedGame>();
-  for (const { playerProp: p } of picks) {
+  for (const { placedReal, playerProp: p } of picks) {
     // A pick with no kickoff time cannot be placed in the window; skipping it
     // costs a closing line, while guessing could cost credits.
     if (!p.gameStartTime) continue;
+    // Skip unbet picks whose played line sits beyond every line the books posted
+    // (extrapolated alternate lines cannot produce a real closing line and waste credits).
+    const consensus = consensusOf(parseSnapshot(p.marketDataJson));
+    if (!placedReal && consensus && !pricedAt(consensus, playedLine(p.line, p.underdogLine))) continue;
     const gameId = p.gameId ?? `${p.team}|${p.opponent}`;
     const g = byGame.get(gameId);
     if (g) g.picks++;

@@ -1,6 +1,6 @@
 import type { Direction } from "@/types";
 import { consensusSideOutcome, consensusSideProb, pricedAt, readAtLine, type ConsensusModel, type LineReadSource } from "./marketConsensus";
-import { PRIZEPICKS_LEG_BAR, STANDARD_PICK_PAYOUT } from "./pickemMath";
+import { PRIZEPICKS_FIVE_FLEX_BAR, PRIZEPICKS_LEG_BAR, STANDARD_PICK_PAYOUT } from "./pickemMath";
 import type { LineSource } from "@/lib/marketSnapshot";
 
 /**
@@ -121,9 +121,14 @@ export function underdogValue(read: VenueRead, payout: number | null | undefined
 // other multipliers. A stale line matters there because the favoured side is
 // paid in full.
 
-/** Books' probability over PrizePicks' per-leg bar: above 1, the leg carries positive value. */
+/** Books' probability over PrizePicks' 5-pick Power Play bar (~54.9%): above 1 carries positive value. */
 export function prizePicksValue(read: VenueRead): number {
   return read.probAtVenue / PRIZEPICKS_LEG_BAR;
+}
+
+/** Books' probability over PrizePicks' 5-pick Flex Play bar (~54.25%): above 1 carries positive value. */
+export function prizePicksFlexValue(read: VenueRead): number {
+  return read.probAtVenue / PRIZEPICKS_FIVE_FLEX_BAR;
 }
 
 /** Whichever side the books favour at PrizePicks' line — the one worth playing there. */

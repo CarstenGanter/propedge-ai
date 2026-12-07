@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { powerDevig, americanToProb } from "@/lib/analysis/marketConsensus";
 import {
+  PRIZEPICKS_FIVE_FLEX_BAR,
   PRIZEPICKS_LEG_BAR,
   STANDARD_PICK_PAYOUT,
   VALUE_MARGIN,
@@ -22,8 +23,7 @@ interface SlipLegDraft {
   winProbPct: string;
 }
 
-// PrizePicks 5-Pick Flex (10x for 5/5, 2x for 4/5, 0.4x for 3/5) breaks even at ~54.25% per leg (~1.843x effective).
-const PRIZEPICKS_5_FLEX_EQUIV = 1 / 0.5425;
+const PRIZEPICKS_5_FLEX_EQUIV = 1 / PRIZEPICKS_FIVE_FLEX_BAR;
 
 const PAYOUT_PRESETS = [
   { label: "1.55× Fav", value: "1.55" },

@@ -143,11 +143,13 @@ export default async function AnalyticsPage({
   };
   const propClv = clvSummary(
     propModel
-      .filter((p) => p.entryProb != null && p.closingProb != null)
+      .filter((p) => p.entryProb != null && p.closingProb != null && p.linePriced)
       .map((p) => ({ entryProb: p.entryProb as number, closingProb: p.closingProb as number, status: p.status })),
   );
+  // Captured picks whose played line sat beyond every line the books posted (extrapolated curve — not market CLV).
+  const propExtrapolated = propModel.filter((p) => p.entryProb != null && p.closingProb != null && !p.linePriced).length;
   // Picks priced at entry that never got a closing line: outside "captured".
-  const propNoClose = propModel.filter((p) => p.entryProb != null && p.closingProb == null && p.status !== "void").length;
+  const propNoClose = propModel.filter((p) => p.entryProb != null && p.closingProb == null && p.linePriced && p.status !== "void").length;
   const teamClv = clvSummary(
     teamModel
       .filter((t) => t.closingWinProb != null)
@@ -430,7 +432,7 @@ export default async function AnalyticsPage({
             </CardHeader>
             <CardContent className="grid gap-4 sm:grid-cols-3">
               <ClvCard title="Team picks (moneyline)" clv={teamClv} />
-              <ClvCard title="Player props" clv={propClv} noClose={propNoClose} />
+              <ClvCard title="Player props" clv={propClv} noClose={propNoClose} extrapolated={propExtrapolated} />
               <GreenPicksCard board={boardPicks} />
             </CardContent>
           </Card>
@@ -617,7 +619,17 @@ function SignificanceCard({
   );
 }
 
-function ClvCard({ title, clv, noClose }: { title: string; clv: CLVSummary; noClose?: number }) {
+function ClvCard({
+  title,
+  clv,
+  noClose,
+  extrapolated,
+}: {
+  title: string;
+  clv: CLVSummary;
+  noClose?: number;
+  extrapolated?: number;
+}) {
   const buckets = clvBuckets(clv);
   if (buckets.captured === 0) {
     return (
@@ -658,6 +670,15 @@ function ClvCard({ title, clv, noClose }: { title: string; clv: CLVSummary; noCl
           <div className="flex justify-between text-xs">
             <span className="text-muted-foreground">No closing line (not in captured)</span>
             <span className="tabular-nums text-muted-foreground">{noClose}</span>
+          </div>
+        )}
+        {extrapolated != null && extrapolated > 0 && (
+          <div
+            className="flex justify-between text-xs"
+            title="Played line sat beyond every line the books posted — curve extrapolation is excluded from CLV"
+          >
+            <span className="text-muted-foreground">Extrapolated alt line (excluded)</span>
+            <span className="tabular-nums text-warning">{extrapolated}</span>
           </div>
         )}
       </div>

@@ -3,12 +3,13 @@ import {
   bestPrizePicksSide,
   mergeAvailability,
   mergeUnderdogLine,
+  prizePicksFlexValue,
   prizePicksValue,
   readVenueLine,
   underdogPricesLookReal,
   underdogValue,
 } from "./venues";
-import { PRIZEPICKS_LEG_BAR } from "./pickemMath";
+import { PRIZEPICKS_FIVE_FLEX_BAR, PRIZEPICKS_LEG_BAR, valueVerdict } from "./pickemMath";
 import { buildConsensus } from "./marketConsensus";
 import { normalizeEvent } from "@/lib/providers/live/theOddsApi";
 import ev from "@/lib/providers/live/__fixtures__/nfl-event-ten-bookmakers.json";
@@ -120,5 +121,31 @@ describe("underdogPricesLookReal", () => {
 
   it("says nothing when Underdog isn't in the feed", () => {
     expect(underdogPricesLookReal([{ book: "draftkings", over: -110, under: -110 }])).toBeNull();
+  });
+});
+
+describe("PrizePicks 5-Flex vs 5-Power break-even", () => {
+  it("matches the exact 5-Pick Flex binomial break-even (10x/2x/0.4x → 54.25%)", () => {
+    const p = PRIZEPICKS_FIVE_FLEX_BAR;
+    const ev = 10 * p ** 5 + 5 * 2 * p ** 4 * (1 - p) + 10 * 0.4 * p ** 3 * (1 - p) ** 2 - 1;
+    expect(ev).toBeCloseTo(0, 6);
+    expect(PRIZEPICKS_FIVE_FLEX_BAR).toBeLessThan(PRIZEPICKS_LEG_BAR);
+  });
+
+  it("identifies a 55.6% prop as +EV for 5-Flex (+2.5%) while marginal for 5-Power (+1.2%)", () => {
+    const read = {
+      line: 4,
+      lineGap: 0.5,
+      probAtVenue: 0.556,
+      probAtReference: 0.5,
+      flag: "soft" as const,
+      priced: true,
+      reliable: true,
+      source: "CURVE" as const,
+      exactLineGroups: 0,
+      pPush: 0.15,
+    };
+    expect(valueVerdict(prizePicksFlexValue(read))).toBe("edge");
+    expect(valueVerdict(prizePicksValue(read))).toBe("break-even");
   });
 });

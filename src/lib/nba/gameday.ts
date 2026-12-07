@@ -6,7 +6,7 @@ import { hasKey } from "@/lib/providers/config";
 import { getOddsCredits } from "@/lib/providerCache";
 import { addDaysToSlate } from "@/lib/utils/dates";
 import { consensusOf, parseSnapshot } from "@/lib/marketSnapshot";
-import { bestPrizePicksSide, prizePicksValue } from "@/lib/analysis/venues";
+import { bestPrizePicksSide, prizePicksFlexValue, prizePicksValue } from "@/lib/analysis/venues";
 import { valueVerdict } from "@/lib/analysis/pickemMath";
 import type { LineReadSource } from "@/lib/analysis/marketConsensus";
 import { teamsMatch } from "@/lib/utils/teamName";
@@ -27,6 +27,7 @@ export interface NbaPrizePicksEdge {
   booksLine: number;
   prob: number;
   value: number;
+  flexValue: number;
   source: LineReadSource;
   onBoard: boolean;
 }
@@ -142,7 +143,8 @@ export async function getNbaGamedayData(date: string, today: string): Promise<Nb
     const best = bestPrizePicksSide(consensus, ppLine);
     if (!best.read.priced || !best.read.reliable) continue;
     const value = prizePicksValue(best.read);
-    if (valueVerdict(value) !== "edge") continue;
+    const flexValue = prizePicksFlexValue(best.read);
+    if (valueVerdict(flexValue) !== "edge") continue;
     prizePicksEdges.push({
       propId: prop.id,
       playerName: prop.playerName,
@@ -154,11 +156,12 @@ export async function getNbaGamedayData(date: string, today: string): Promise<Nb
       booksLine: consensus.referenceLine,
       prob: best.read.probAtVenue,
       value,
+      flexValue,
       source: best.read.source,
       onBoard: boardPropIds.has(prop.id),
     });
   }
-  prizePicksEdges.sort((a, b) => (a.source === "EXACT_LINE" ? 0 : 1) - (b.source === "EXACT_LINE" ? 0 : 1) || b.value - a.value);
+  prizePicksEdges.sort((a, b) => (a.source === "EXACT_LINE" ? 0 : 1) - (b.source === "EXACT_LINE" ? 0 : 1) || b.flexValue - a.flexValue);
 
   return {
     date,

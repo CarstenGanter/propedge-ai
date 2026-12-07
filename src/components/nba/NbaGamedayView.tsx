@@ -14,7 +14,8 @@ import { NflSlipsPanel } from "@/components/nfl/NflSlipsPanel";
 import { NbaFetchButton } from "./NbaFetchButton";
 import { NbaGameCard } from "./NbaGameCard";
 import { addNbaPropToBoardAction, generateNbaPicksAction, refreshNbaInjuriesAction } from "@/server/actions/nba";
-import { PRIZEPICKS_LEG_BAR } from "@/lib/analysis/pickemMath";
+import { PRIZEPICKS_FIVE_FLEX_BAR, PRIZEPICKS_LEG_BAR, valueVerdict } from "@/lib/analysis/pickemMath";
+import { cn } from "@/lib/utils/cn";
 import { formatSlate } from "@/lib/utils/dates";
 import type { NbaGamedayData } from "@/lib/nba/gameday";
 
@@ -23,7 +24,13 @@ export function NbaGamedayView({ data }: { data: NbaGamedayData }) {
   const [pending, startTransition] = React.useTransition();
   const [busy, setBusy] = React.useState<"rank" | "injuries" | "add" | null>(null);
   const [addingId, setAddingId] = React.useState<string | null>(null);
+  const [ppMode, setPpMode] = React.useState<"flex5" | "power5">("flex5");
   const [msg, setMsg] = React.useState<string | null>(null);
+
+  const ppBar = ppMode === "flex5" ? PRIZEPICKS_FIVE_FLEX_BAR : PRIZEPICKS_LEG_BAR;
+  const visiblePpEdges = data.prizePicksEdges.filter((e) =>
+    ppMode === "flex5" ? valueVerdict(e.flexValue) === "edge" : valueVerdict(e.value) === "edge",
+  );
 
   const allPicks = data.games.flatMap((g) => g.picks).concat(data.unmatchedPicks);
   const s = data.settings;
@@ -223,22 +230,46 @@ export function NbaGamedayView({ data }: { data: NbaGamedayData }) {
       {data.prizePicksEdges.length > 0 && (
         <Card className="border-success/35 bg-success/[0.04]">
           <CardHeader>
-            <CardTitle className="flex flex-wrap items-center gap-2 text-base">
-              <span className="size-2 rounded-full bg-success animate-pulse" aria-hidden="true" />
-              <span>NBA PrizePicks +EV Scanner ({data.prizePicksEdges.length})</span>
-              <Badge variant="success" className="font-mono text-[11px]">
-                Clears {(PRIZEPICKS_LEG_BAR * 100).toFixed(1)}% bar by +2%+
-              </Badge>
-            </CardTitle>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="flex flex-wrap items-center gap-2 text-base">
+                <span className="size-2 rounded-full bg-success animate-pulse" aria-hidden="true" />
+                <span>NBA PrizePicks +EV Scanner ({visiblePpEdges.length})</span>
+                <Badge variant="success" className="font-mono text-[11px]">
+                  Clears {(ppBar * 100).toFixed(2)}% bar by +2%+
+                </Badge>
+              </CardTitle>
+              <div className="flex items-center gap-1 text-xs">
+                {(["flex5", "power5"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setPpMode(m)}
+                    className={cn(
+                      "rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors",
+                      ppMode === m
+                        ? "border-success/50 bg-success/20 text-foreground"
+                        : "border-border text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {m === "flex5" ? "5-Flex (54.3%)" : "5-Power (54.9%)"}
+                  </button>
+                ))}
+              </div>
+            </div>
             <CardDescription>
               Reliable sportsbook consensus lines (&lt; 6h fresh) where PrizePicks&apos; fixed payout is mispriced —
               scanned across all {data.pendingPropCount} stored NBA props tonight.
             </CardDescription>
           </CardHeader>
           <CardContent>
+            {visiblePpEdges.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                No props clear 5-Power ({(PRIZEPICKS_LEG_BAR * 100).toFixed(2)}%) by +2%+; switch to 5-Flex (54.25%) to see {data.prizePicksEdges.length} flex-playable edge(s).
+              </p>
+            ) : (
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 tabular-nums">
-              {data.prizePicksEdges.map((edge) => {
-                const evPct = (edge.value - 1) * 100;
+              {visiblePpEdges.map((edge) => {
+                const evPct = ((ppMode === "flex5" ? edge.flexValue : edge.value) - 1) * 100;
                 return (
                   <div
                     key={edge.propId}
@@ -286,6 +317,7 @@ export function NbaGamedayView({ data }: { data: NbaGamedayData }) {
                 );
               })}
             </div>
+            )}
           </CardContent>
         </Card>
       )}

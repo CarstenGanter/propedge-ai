@@ -164,11 +164,14 @@ export const PICKEM_MULTIPLIERS: Record<number, number> = Object.fromEntries(
 
 /**
  * PrizePicks pays the same multiplier whichever side you pick, so its per-leg
- * bar is fixed by the entry size. Its 5-pick Power Play (20x) is the cheapest
- * common size: 20^(-1/5) ≈ 54.9% a leg.
+ * bar is fixed by the entry size.
+ *  - 5-pick Power Play (20x for 5/5): 20^(-1/5) ≈ 54.93% a leg.
+ *  - 5-pick Flex Play (10x for 5/5, 2x for 4/5, 0.4x for 3/5): exact binomial
+ *    break-even root of 10p^5 + 10p^4(1-p) + 4p^3(1-p)^2 = 1 → 54.2525% a leg.
  */
 export const PRIZEPICKS_POWER_PLAY = { legs: 5, multiplier: 20 } as const;
 export const PRIZEPICKS_LEG_BAR = breakEvenPerLeg(PRIZEPICKS_POWER_PLAY.multiplier, PRIZEPICKS_POWER_PLAY.legs)!;
+export const PRIZEPICKS_FIVE_FLEX_BAR = 0.5425253777362739;
 
 /**
  * The hit rate a pick needs to be worth its place: one over its payout. A pick

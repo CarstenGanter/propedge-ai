@@ -21,9 +21,9 @@ import type {
 } from "@/types";
 import type { PickRecord } from "@/lib/analytics";
 import { consensusOf, parseSnapshot, type LineSource } from "@/lib/marketSnapshot";
-import { readAtLine } from "@/lib/analysis/marketConsensus";
+import { readAtLine, type LineReadSource } from "@/lib/analysis/marketConsensus";
 import { isClippedPick } from "@/lib/analysis/probabilityModel";
-import { bestPrizePicksSide, prizePicksValue, readVenueLine, type LineFlag } from "@/lib/analysis/venues";
+import { bestPrizePicksSide, prizePicksFlexValue, prizePicksValue, readVenueLine, type LineFlag } from "@/lib/analysis/venues";
 import { marketFeatures, type MarketFeatures } from "@/lib/analysis/marketFeatures";
 import { legDisplay } from "@/lib/legContract";
 
@@ -58,7 +58,16 @@ export interface SerializedProp {
   /** probAtLine is P(win | graded); pPush is the chance of a tie (a void) at a whole-number line. */
   underdogRead: { flag: LineFlag; lineGap: number; probAtLine: number; priced: boolean; pPush: number } | null;
   /** PrizePicks' line and the side the books favour at it (its multiplier is the same either way). */
-  prizePicks: { line: number; direction: Direction; prob: number; value: number; priced: boolean; gapSigma: number | null } | null;
+  prizePicks: {
+    line: number;
+    direction: Direction;
+    prob: number;
+    value: number;
+    flexValue: number;
+    source: LineReadSource;
+    priced: boolean;
+    gapSigma: number | null;
+  } | null;
   /** Venue gap, book-group dispersion and quote age, from the stored quotes. Features only. */
   marketFeatures: MarketFeatures | null;
   direction: Direction;
@@ -176,6 +185,8 @@ export function serializeProp(p: PlayerProp): SerializedProp {
           direction: pp.dir,
           prob: pp.read.probAtVenue,
           value: prizePicksValue(pp.read),
+          flexValue: prizePicksFlexValue(pp.read),
+          source: pp.read.source,
           priced: pp.read.priced,
           gapSigma: consensus.sigma > 0 ? (pp.dir === "OVER" ? consensus.referenceLine - ppLine : ppLine - consensus.referenceLine) / consensus.sigma : null,
         }
