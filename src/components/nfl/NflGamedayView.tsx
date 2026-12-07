@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CalendarDays, ChevronLeft, ChevronRight, RefreshCcw, Sparkles, Target } from "lucide-react";
+import { Calculator, CalendarDays, ChevronLeft, ChevronRight, RefreshCcw, Sparkles, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState, PageHeader, StatCard } from "@/components/common";
@@ -98,7 +98,7 @@ export function NflGamedayView({ data }: { data: NflGamedayData }) {
       <RbOutAlerts alerts={data.rbOutAlerts} />
 
       {/* Actions */}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card/80 p-3">
         <NflFetchButton date={data.date} disabled={data.games.length === 0 || !s.oddsConfigured} />
         <Button variant="secondary" onClick={loadContext} disabled={pending || data.games.length === 0}>
           <RefreshCcw className={busy === "context" && pending ? "h-4 w-4 animate-spin" : "h-4 w-4"} />
@@ -107,6 +107,11 @@ export function NflGamedayView({ data }: { data: NflGamedayData }) {
         <Button variant="outline" onClick={regenerate} disabled={pending || data.pendingPropCount === 0}>
           <Sparkles className="h-4 w-4" />
           {busy === "generate" && pending ? "Ranking…" : "Re-rank picks (free)"}
+        </Button>
+        <Button asChild variant="ghost" size="sm" className="ml-auto text-muted-foreground hover:text-foreground">
+          <Link href="/calculator">
+            <Calculator className="h-4 w-4" /> EV &amp; De-Vig Calculator
+          </Link>
         </Button>
       </div>
 

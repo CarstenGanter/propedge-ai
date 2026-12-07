@@ -25,12 +25,14 @@ export function StatCard({
 
   // A KPI card: what it is, the figure in its verdict colour, then the context.
   return (
-    <div className="glass flex flex-col gap-3 rounded-xl p-5">
+    <div className="glass glass-hover flex flex-col gap-2.5 rounded-xl p-5">
       <div className="flex items-center justify-between gap-3">
         <p className="kicker">{label}</p>
         {icon && <div className="text-faint [&_svg]:size-4" aria-hidden="true">{icon}</div>}
       </div>
-      <p className={cn("text-3xl font-semibold leading-none tracking-tight tabular-nums", accentColor)}>{value}</p>
+      <p className={cn("font-mono text-2xl font-bold leading-none tracking-tight tabular-nums sm:text-3xl", accentColor)}>
+        {value}
+      </p>
       {sub && <p className="text-xs leading-relaxed text-muted-foreground">{sub}</p>}
     </div>
   );

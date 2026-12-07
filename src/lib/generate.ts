@@ -8,7 +8,7 @@ import { recommendedStake } from "@/lib/analysis/confidenceModel";
 import { buildResearchBundle, resolveProviderContext } from "@/lib/providers";
 import { prewarmMlb } from "@/lib/providers/live/mlbStats";
 import { prewarmEspn } from "@/lib/providers/live/espnPlayerStats";
-import type { Direction, ScorablePropInput } from "@/types";
+import type { Direction, ScorablePropInput, Sport } from "@/types";
 import { consensusOf, parseSnapshot } from "@/lib/marketSnapshot";
 import { buildLivePrediction, type PreviousForecast } from "@/lib/predictionLog";
 import { favouredSide } from "@/lib/analysis/marketConsensus";
@@ -103,20 +103,27 @@ export interface GenerationSummary {
 /**
  * Analyze every available prop for a date and persist the top picks.
  * Regenerates only PENDING picks (settled picks are preserved).
+ * When `opts.sport` is provided, only that sport's pending props/picks are rebuilt
+ * so another sport's board on the same date (e.g. NFL on Sunday) is untouched.
  */
-export async function generatePicksForDate(date: string): Promise<GenerationSummary> {
+export async function generatePicksForDate(
+  date: string,
+  opts?: { sport?: Sport },
+): Promise<GenerationSummary> {
   const settings = await getSettings();
   const enabled = new Set(settings.sportsEnabled.map((s) => s.toLowerCase()));
+  const sportFilter = opts?.sport;
+  const pickScope = sportFilter ? { date, status: "pending", playerProp: { sport: sportFilter } } : { date, status: "pending" };
 
   const props = await prisma.playerProp.findMany({
-    where: { date, status: "pending" },
+    where: sportFilter ? { date, sport: sportFilter, status: "pending" } : { date, status: "pending" },
   });
 
   // Picks you marked as taken must survive a re-rank. The marking belongs to the
   // prop, but the Pick row is recreated below (and its bankroll entry cascades
   // away with it), so capture both first and restore them after.
   const takenBefore = await prisma.pick.findMany({
-    where: { date, status: "pending", placedReal: true },
+    where: { ...pickScope, placedReal: true },
     select: { playerPropId: true, bankrollEntries: { where: { entryType: "single" }, select: { stake: true, placedReal: true } } },
   });
   const takenStakes = new Map<string, { stake: number | null; placedReal: boolean }>();
@@ -130,7 +137,7 @@ export async function generatePicksForDate(date: string): Promise<GenerationSumm
   // their stake stranded in the bankroll. Legs belong to the prop, so remember
   // which parlay wanted which prop and rebuild them against the new pick rows.
   const legsBefore = await prisma.parlayLeg.findMany({
-    where: { pick: { date, status: "pending" } },
+    where: { pick: pickScope },
     select: { parlayId: true, pickId: true, status: true, pick: { select: { playerPropId: true } } },
   });
   const legsByProp = new Map<string, { parlayId: string; status: string }[]>();
@@ -143,13 +150,13 @@ export async function generatePicksForDate(date: string): Promise<GenerationSumm
   // Closing lines are captured once, near kickoff, and cost credits. A re-rank
   // after that point used to delete them along with the pick rows.
   const closingBefore = await prisma.pick.findMany({
-    where: { date, status: "pending", closingProb: { not: null } },
+    where: { ...pickScope, closingProb: { not: null } },
     select: { playerPropId: true, closingProb: true, closingCapturedAt: true },
   });
   const closingByProp = new Map(closingBefore.map((c) => [c.playerPropId, c]));
 
-  // Drop existing pending picks for the date so we can re-rank cleanly.
-  await prisma.pick.deleteMany({ where: { date, status: "pending" } });
+  // Drop existing pending picks for the date (scoped to sport when requested) so we can re-rank cleanly.
+  await prisma.pick.deleteMany({ where: pickScope });
 
   // Pre-warm live game logs concurrently so the scoring loop hits cache.
   if (!settings.demoMode && settings.enableWebResearch) {
@@ -226,7 +233,7 @@ export async function generatePicksForDate(date: string): Promise<GenerationSumm
       filters["Already has a settled pick"]++;
       continue;
     }
-    if (enabled.size > 0 && !enabled.has(prop.sport.toLowerCase())) {
+    if (!sportFilter && enabled.size > 0 && !enabled.has(prop.sport.toLowerCase())) {
       filters["Sport disabled"]++;
       continue;
     }

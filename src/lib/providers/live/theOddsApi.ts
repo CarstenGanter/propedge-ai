@@ -1,6 +1,6 @@
 import type { Direction, Sport } from "@/types";
 import { buildConsensus, favouredSide, type BookQuote, type ConsensusModel, type RawQuote } from "@/lib/analysis/marketConsensus";
-import { NFL_PROP_BOOKMAKERS, oddsTargetQuery, type OddsTarget } from "./oddsBooks";
+import { PICKEM_PROP_BOOKMAKERS, oddsTargetQuery, type OddsTarget } from "./oddsBooks";
 import { reportOddsApiCall } from "./oddsApiLedger";
 
 /**
@@ -312,9 +312,11 @@ export async function listEvents(
   return { status, events };
 }
 
-/** NFL names its bookmakers (same cost, and includes the pick'em venues); other sports use a region. */
+/** NFL and NBA name their 10 bookmakers (same 1-region cost, includes Underdog & PrizePicks); other sports use a region. */
 export function oddsTargetFor(sportKey: string): OddsTarget {
-  return sportKey === "americanfootball_nfl" ? { bookmakers: NFL_PROP_BOOKMAKERS } : { regions: "us" };
+  return sportKey === "americanfootball_nfl" || sportKey === "basketball_nba"
+    ? { bookmakers: PICKEM_PROP_BOOKMAKERS }
+    : { regions: "us" };
 }
 
 async function getEventProps(

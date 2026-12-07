@@ -19,13 +19,21 @@ import { gammaCdf, negBinomialCdf, studentTCdf } from "./distributions";
  * and it can be fed to Brier/log-loss and to parlay maths without pretending.
  */
 
-/** Counting props use a discrete distribution; everything else is continuous. */
+/** Counting props use a discrete distribution (exact whole-number push math); everything else is continuous. */
 export const COUNT_PROPS = new Set([
+  // NFL count props
   "Receptions",
   "Pass TDs",
   "Completions",
   "Pass Attempts",
   "Rush Attempts",
+  // NBA / basketball discrete count props (supports PrizePicks/Underdog whole-number pushes)
+  "Points",
+  "Rebounds",
+  "Assists",
+  "Pts+Reb+Ast",
+  "3-Pointers Made",
+  "Steals+Blocks",
 ]);
 
 /**

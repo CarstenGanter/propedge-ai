@@ -21,6 +21,9 @@ export const NFL_PROP_BOOKMAKERS = [
   "prizepicks",
 ] as const;
 
+/** Shared 10-bookmaker list (8 sportsbooks + Underdog & PrizePicks = 1 region) used for NFL and NBA pick'em boards. */
+export const PICKEM_PROP_BOOKMAKERS = NFL_PROP_BOOKMAKERS;
+
 export type OddsTarget = { bookmakers: readonly string[] } | { regions: string };
 
 /** Regions billed for a request. */

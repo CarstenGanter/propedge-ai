@@ -110,13 +110,13 @@ const rawCache = new Map<string, { at: number; teams: EspnInjuryTeam[] }>();
 const TTL = 30 * 60 * 1000;
 
 /** Fetch the league-wide injury feed once (cached), shared by both views below. */
-async function fetchRawInjuries(espnSport: string, espnLeague: string): Promise<EspnInjuryTeam[]> {
+async function fetchRawInjuries(espnSport: string, espnLeague: string, forceRefresh = false): Promise<EspnInjuryTeam[]> {
   const cacheKey = `${espnSport}/${espnLeague}`;
   const cached = rawCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < TTL) return cached.teams;
+  if (!forceRefresh && cached && Date.now() - cached.at < TTL) return cached.teams;
   const url = `https://site.api.espn.com/apis/site/v2/sports/${espnSport}/${espnLeague}/injuries`;
   const data = await fetchJson<EspnInjuriesResponse>(url);
-  const teams = data?.injuries ?? [];
+  const teams = data?.injuries ?? cached?.teams ?? [];
   rawCache.set(cacheKey, { at: Date.now(), teams });
   return teams;
 }
@@ -139,8 +139,12 @@ export async function fetchInjuries(league: League): Promise<Map<string, TeamInj
 }
 
 /** Player-props view: flat list of injured players (out/doubtful/questionable). */
-export async function fetchLeagueInjuries(espnSport: string, espnLeague: string): Promise<PlayerInjuryEntry[]> {
-  const teams = await fetchRawInjuries(espnSport, espnLeague);
+export async function fetchLeagueInjuries(
+  espnSport: string,
+  espnLeague: string,
+  opts?: { forceRefresh?: boolean },
+): Promise<PlayerInjuryEntry[]> {
+  const teams = await fetchRawInjuries(espnSport, espnLeague, Boolean(opts?.forceRefresh));
   const out: PlayerInjuryEntry[] = [];
   for (const team of teams) {
     for (const it of team.injuries ?? []) {

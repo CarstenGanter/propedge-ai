@@ -39,6 +39,8 @@ export interface IngestOptions {
   propTypes?: string[];
   /** Resolve an external game id (e.g. ESPN event id) for a matchup, stored on each prop. */
   gameIdResolver?: (homeTeam: string, awayTeam: string, commenceTime: string) => string | null;
+  /** Optional event predicate so a caller can fetch specific matchups without spending credits on the rest. */
+  eventFilter?: (event: { commence_time: string; home_team: string; away_team: string }) => boolean;
 }
 
 /**
@@ -65,6 +67,7 @@ export async function ingestOddsPropsForSport(
     slateDate: options.slateDate,
     toSlate,
     propTypes: options.propTypes,
+    eventFilter: options.eventFilter,
   });
   await recordOddsCredits(result.status.remaining, result.status.used);
   // When these quotes were fetched: the odds store and any forecast logged from them are as of this time.

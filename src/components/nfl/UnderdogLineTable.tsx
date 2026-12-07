@@ -39,7 +39,8 @@ function tierOf(p: SerializedPick): BoardTier {
  */
 export function UnderdogLineTable({ picks }: { picks: SerializedPick[] }) {
   const router = useRouter();
-  const [open, setOpen] = React.useState(false);
+  // Default open: entering / checking pick'em lines and PrizePicks edges is the highest-EV step on gameday.
+  const [open, setOpen] = React.useState(true);
   const [pending, startTransition] = React.useTransition();
   const [msg, setMsg] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState<Record<string, string>>(() =>
@@ -75,6 +76,11 @@ export function UnderdogLineTable({ picks }: { picks: SerializedPick[] }) {
   const tierCount = (tier: BoardTier["tier"]) => tiered.filter((x) => x.t.tier === tier).length;
   const [showPass, setShowPass] = React.useState(false);
   const absent = picks.filter((p) => p.prop.underdogAvailable === false).length;
+  // Surface reliable PrizePicks fixed-multiplier +EV lines directly so they never hide under Underdog's Pass tier.
+  const prizePicksEdges = picks.filter((p) => {
+    const pp = p.prop.prizePicks;
+    return pp != null && p.prop.marketReliable !== false && pp.priced && valueVerdict(pp.value) === "edge";
+  });
 
   function markAvailability(pickId: string, available: boolean | null) {
     setMsg(null);
@@ -126,12 +132,22 @@ export function UnderdogLineTable({ picks }: { picks: SerializedPick[] }) {
       <CardHeader>
         <button onClick={() => setOpen((v) => !v)} className="flex w-full items-start justify-between gap-3 text-left">
           <div>
-            <CardTitle className="flex items-center gap-2">
-              <ClipboardList className="h-4 w-4 text-primary" /> Enter your pick&apos;em lines
+            <CardTitle className="flex flex-wrap items-center gap-2">
+              <ClipboardList className="h-4 w-4 text-success" />
+              <span>Pick&apos;em Line &amp; Payout Pricing Board</span>
+              {tierCount("playable") > 0 && (
+                <span className="rounded-full border border-success/30 bg-success/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-success">
+                  {tierCount("playable")} Underdog +EV
+                </span>
+              )}
+              {prizePicksEdges.length > 0 && (
+                <span className="rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
+                  {prizePicksEdges.length} PrizePicks +EV
+                </span>
+              )}
             </CardTitle>
             <CardDescription className="mt-1">
-              {entered} of {picks.length} picks have your line. Picks are scored against the sportsbook
-              number until you enter the one Underdog actually posts.
+              {entered} of {picks.length} picks have Underdog lines loaded. Enter Underdog payouts to test exact-line edge; PrizePicks fixed-payout edges highlight automatically.
               {absent > 0 && (
                 <>
                   {" "}
@@ -147,7 +163,40 @@ export function UnderdogLineTable({ picks }: { picks: SerializedPick[] }) {
         </button>
       </CardHeader>
       {open && (
-        <CardContent className="space-y-3">
+        <CardContent className="space-y-4">
+          {prizePicksEdges.length > 0 && (
+            <div className="rounded-xl border border-success/30 bg-success/[0.07] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-success">
+                  PrizePicks Fixed-Payout +EV Spotlight (clears {(PRIZEPICKS_LEG_BAR * 100).toFixed(1)}% bar by +2%+)
+                </p>
+                <span className="font-mono text-[11px] text-muted-foreground">No per-pick multiplier entry needed</span>
+              </div>
+              <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                {prizePicksEdges.map((p) => {
+                  const pp = p.prop.prizePicks!;
+                  const evPct = (pp.value - 1) * 100;
+                  return (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-success/20 bg-background/80 px-3 py-2 text-xs tabular-nums"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-foreground">{p.prop.playerName}</div>
+                        <div className="font-mono text-[11px] text-muted-foreground">
+                          {pp.direction === "OVER" ? "More" : "Less"} {pp.line} {p.prop.propType}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right font-mono">
+                        <div className="font-semibold text-success">{(pp.prob * 100).toFixed(1)}%</div>
+                        <div className="text-[10px] text-emerald-300">+{evPct.toFixed(1)}% EV</div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>

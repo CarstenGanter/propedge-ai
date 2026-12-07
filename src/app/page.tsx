@@ -1,8 +1,19 @@
 import Link from "next/link";
-import { Activity, DollarSign, Percent, Target, TrendingUp, Wallet } from "lucide-react";
+import {
+  Activity,
+  ArrowRight,
+  Calculator,
+  DollarSign,
+  Percent,
+  ShieldCheck,
+  Target,
+  TrendingUp,
+  Wallet,
+  Zap,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { StatCard, EmptyState, SectionHeading, PageHeader } from "@/components/common";
+import { StatCard, EmptyState, SectionHeading } from "@/components/common";
 import { PickCard } from "@/components/PickCard";
 import { DemoDataBadge } from "@/components/badges";
 import {
@@ -49,23 +60,85 @@ export default async function DashboardPage() {
 
   return (
     <div className="space-y-8">
-      <PageHeader
-        kicker="Your desk"
-        title="Dashboard"
-        meta={settings.demoMode ? <DemoDataBadge /> : undefined}
-        description="Your prop research command center. All picks carry risk."
-        actions={
-          <Button asChild>
-            <Link href="/picks">
-              <Target className="h-4 w-4" /> Go to Today&apos;s Picks
-            </Link>
-          </Button>
-        }
-      />
+      {/* Template 1 Hero Command Surface — Personal Research Desk (no paywalls) */}
+      <section className="grid-bg relative overflow-hidden rounded-2xl border border-border-strong bg-card p-6 shadow-2xl shadow-black/40 sm:p-8 lg:p-10">
+        <div className="hero-glow pointer-events-none absolute inset-0" aria-hidden="true" />
+        <div className="relative flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
+          <div className="max-w-2xl">
+            <div className="mb-4 inline-flex flex-wrap items-center gap-2 rounded-full border border-border-strong bg-background/70 px-3 py-1 text-xs text-body">
+              <span className="size-2 rounded-full bg-success animate-pulse" aria-hidden="true" />
+              <span className="font-mono text-[11px]">v2.0 MARKET-FIRST · 8-BOOK EXACT-LINE CONSENSUS</span>
+              {settings.demoMode && <DemoDataBadge />}
+            </div>
 
+            <h1 className="text-3xl font-bold leading-[1.1] tracking-tight text-foreground sm:text-5xl">
+              Find verified pick&apos;em{" "}
+              <span className="gradient-text">market mispricings.</span>
+            </h1>
+
+            <p className="mt-4 max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+              De-vigs 8 sportsbooks at the exact line, flags soft PrizePicks &amp; Underdog numbers,
+              and passes whenever the edge isn&apos;t real. Every slip is graded honestly by CLV and
+              real-money P/L.
+            </p>
+
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              <Button
+                asChild
+                size="lg"
+                className="bg-emerald-500 font-semibold text-black shadow-lg shadow-emerald-500/20 hover:bg-emerald-400"
+              >
+                <Link href="/nba">
+                  <Zap className="h-4 w-4" /> NBA Pick&apos;em Board
+                </Link>
+              </Button>
+              <Button asChild variant="secondary" size="lg">
+                <Link href="/nfl">
+                  <Target className="h-4 w-4" /> NFL Gameday
+                </Link>
+              </Button>
+              <Button asChild variant="outline" size="lg">
+                <Link href="/calculator">
+                  <Calculator className="h-4 w-4" /> EV Calculator
+                </Link>
+              </Button>
+              <Button asChild variant="ghost" size="lg">
+                <Link href="/analytics">
+                  <ShieldCheck className="h-4 w-4" /> CLV Audit
+                </Link>
+              </Button>
+            </div>
+          </div>
+
+          {/* Live Desk Pulse Card */}
+          <div className="grid shrink-0 grid-cols-2 gap-3 rounded-xl border border-border bg-background/80 p-4 backdrop-blur-md sm:min-w-[280px]">
+            <div>
+              <p className="kicker">Pending picks</p>
+              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-foreground">{pending.length}</p>
+            </div>
+            <div>
+              <p className="kicker">Real ROI</p>
+              <p
+                className={
+                  summary.roi >= 0
+                    ? "mt-1 font-mono text-2xl font-bold tabular-nums text-success"
+                    : "mt-1 font-mono text-2xl font-bold tabular-nums text-danger"
+                }
+              >
+                {formatPercent(summary.roi)}
+              </p>
+            </div>
+            <div className="col-span-2 border-t border-border pt-2.5 text-xs text-muted-foreground">
+              Latest slate: <span className="font-mono text-foreground">{formatSlate(displayDate)}</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Primary KPI Strip */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <StatCard
-          label="Bankroll"
+          label="Real bankroll"
           value={formatCurrency(summary.currentBankroll)}
           sub={`Start ${formatCurrency(summary.startingAmount)}`}
           accent={summary.currentBankroll >= summary.startingAmount ? "success" : "danger"}
@@ -74,7 +147,7 @@ export default async function DashboardPage() {
         <StatCard
           label="All-time P/L"
           value={formatSignedCurrency(summary.profitLoss)}
-          sub={`ROI ${formatPercent(summary.roi)}`}
+          sub={`ROI ${formatPercent(summary.roi)} · ${summary.wins}W-${summary.losses}L`}
           accent={summary.profitLoss >= 0 ? "success" : "danger"}
           icon={<DollarSign className="h-5 w-5" />}
         />
@@ -86,13 +159,40 @@ export default async function DashboardPage() {
           icon={<TrendingUp className="h-5 w-5" />}
         />
         <StatCard
-          label="Hit rate"
+          label="Board hit rate"
           value={formatPercent(record.hitRate)}
-          sub={`${record.hits}-${record.misses}${record.pushes ? `-${record.pushes}` : ""} record`}
+          sub={`${record.hits}-${record.misses}${record.pushes ? `-${record.pushes}` : ""} settled`}
           accent="primary"
           icon={<Percent className="h-5 w-5" />}
         />
       </div>
+
+      {/* Discipline & Operating Guardrails Strip (Template 1 Proof Grid) */}
+      <section aria-label="Operating rules" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <RuleCard
+          kicker="Exact-Line Gate"
+          headline="3+ Book Groups"
+          copy="Only lines posted and agreed on by 3+ independent groups within 6 hours qualify as Playable."
+        />
+        <RuleCard
+          kicker="Pick'em Cushion"
+          headline="+2.0% Min EV"
+          copy="Books' no-vig probability × payout must clear 1.02. Passing is the default on thin slates."
+          accent="success"
+        />
+        <RuleCard
+          kicker="Vacated Carries"
+          headline="82% RB Shift"
+          copy="Out-of-sample nflverse redistribution flags backup RBs immediately when a starter is ruled Out."
+          accent="warning"
+        />
+        <RuleCard
+          kicker="Push & Kelly Math"
+          headline="¼-Kelly Sizing"
+          copy="Whole-number ties stay separate from wins/losses, and stakes only unlock on all-exact-line slips."
+          accent="primary"
+        />
+      </section>
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="min-w-0 space-y-4 lg:col-span-2">
@@ -101,7 +201,9 @@ export default async function DashboardPage() {
             description={topPicks.length ? formatSlate(displayDate) : "Latest slate"}
             action={
               <Button asChild variant="ghost" size="sm">
-                <Link href="/picks">View all →</Link>
+                <Link href="/picks">
+                  View all <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
               </Button>
             }
           />
@@ -109,10 +211,10 @@ export default async function DashboardPage() {
             <EmptyState
               icon={<Target className="h-8 w-8" />}
               title="No picks yet"
-              description="Generate today's picks from imported props, or load demo data in Settings."
+              description="Open NFL Gameday to fetch today's slate, or generate picks from Research Lab."
               action={
                 <Button asChild>
-                  <Link href="/picks">Generate picks</Link>
+                  <Link href="/nfl">Go to NFL Gameday</Link>
                 </Button>
               }
             />
@@ -129,7 +231,7 @@ export default async function DashboardPage() {
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <Activity className="h-4 w-4 text-primary" /> Snapshot
+                <Activity className="h-4 w-4 text-success" /> Desk snapshot
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3 text-sm">
@@ -157,14 +259,15 @@ export default async function DashboardPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Quick actions</CardTitle>
+              <CardTitle>Quick workflow</CardTitle>
             </CardHeader>
             <CardContent className="grid gap-2">
-              <Button asChild variant="secondary"><Link href="/teams">Team picks (winners)</Link></Button>
-              <Button asChild variant="secondary"><Link href="/research">Import / add props</Link></Button>
+              <Button asChild variant="secondary"><Link href="/nba">NBA Pick&apos;em board</Link></Button>
+              <Button asChild variant="secondary"><Link href="/nfl">NFL Gameday board</Link></Button>
+              <Button asChild variant="secondary"><Link href="/calculator">Pick&apos;em EV &amp; de-vig tool</Link></Button>
+              <Button asChild variant="secondary"><Link href="/parlays">Build / review slips</Link></Button>
               <Button asChild variant="secondary"><Link href="/results">Settle results</Link></Button>
-              <Button asChild variant="secondary"><Link href="/parlays">Build a parlay</Link></Button>
-              <Button asChild variant="secondary"><Link href="/analytics">View analytics</Link></Button>
+              <Button asChild variant="secondary"><Link href="/analytics">CLV &amp; model quality</Link></Button>
             </CardContent>
           </Card>
 
@@ -189,11 +292,37 @@ export default async function DashboardPage() {
   );
 }
 
+function RuleCard({
+  kicker,
+  headline,
+  copy,
+  accent = "default",
+}: {
+  kicker: string;
+  headline: string;
+  copy: string;
+  accent?: "default" | "success" | "warning" | "primary";
+}) {
+  const color = {
+    default: "text-foreground",
+    success: "text-success",
+    warning: "text-warning",
+    primary: "text-primary",
+  }[accent];
+  return (
+    <div className="glass rounded-xl p-4">
+      <div className="kicker">{kicker}</div>
+      <div className={`mt-1.5 font-mono text-xl font-bold tracking-tight ${color}`}>{headline}</div>
+      <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{copy}</p>
+    </div>
+  );
+}
+
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="flex items-center justify-between">
       <span className="text-muted-foreground">{label}</span>
-      <span className="font-medium tabular-nums">{value}</span>
+      <span className="font-mono font-medium tabular-nums">{value}</span>
     </div>
   );
 }
@@ -202,7 +331,7 @@ function PLRow({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex items-center justify-between">
       <span className="text-muted-foreground">{label}</span>
-      <span className={value >= 0 ? "font-medium tabular-nums text-success" : "font-medium tabular-nums text-danger"}>
+      <span className={value >= 0 ? "font-mono font-medium tabular-nums text-success" : "font-mono font-medium tabular-nums text-danger"}>
         {formatSignedCurrency(value)}
       </span>
     </div>
