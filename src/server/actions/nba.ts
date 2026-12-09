@@ -11,6 +11,7 @@ import {
 import { generatePicksForDate, type GenerationSummary } from "@/lib/generate";
 import { addPropToBoard } from "@/lib/addToBoard";
 import { fetchLeagueInjuries } from "@/lib/providers/live/espnInjuries";
+import type { Direction } from "@/types";
 
 function revalidateNba() {
   for (const p of ["/nba", "/picks", "/parlays", "/results", "/analytics", "/"]) revalidatePath(p);
@@ -36,8 +37,11 @@ export async function generateNbaPicksAction(date: string): Promise<GenerationSu
 }
 
 /** Free: add a single stored NBA prop (e.g. a PrizePicks +EV line) directly onto the board. */
-export async function addNbaPropToBoardAction(propId: string): Promise<{ ok: boolean; error?: string }> {
-  const r = await addPropToBoard(propId);
+export async function addNbaPropToBoardAction(
+  propId: string,
+  override?: { line?: number; direction?: Direction },
+): Promise<{ ok: boolean; error?: string }> {
+  const r = await addPropToBoard(propId, override);
   revalidateNba();
   return { ok: r.ok, error: r.error };
 }

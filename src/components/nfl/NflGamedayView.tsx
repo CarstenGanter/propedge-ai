@@ -14,9 +14,11 @@ import { NflSlipsPanel } from "./NflSlipsPanel";
 import { UnderdogLineTable } from "./UnderdogLineTable";
 import { RbOutAlerts } from "./RbOutAlerts";
 import { CaptureClosingLinesButton } from "@/components/CaptureClosingLinesButton";
-import { generateNflPicksAction, refreshNflContextAction } from "@/server/actions/nfl";
+import { PrizePicksScannerCard } from "@/components/PrizePicksScannerCard";
+import { addPropToBoardAction, generateNflPicksAction, refreshNflContextAction } from "@/server/actions/nfl";
 import { formatSlate } from "@/lib/utils/dates";
 import type { NflGamedayData } from "@/lib/nfl/gameday";
+import type { PrizePicksEdge } from "@/lib/prizePicksScanner";
 
 /** How long before kickoff the closing-line prompt appears. */
 const CAPTURE_WINDOW_MINUTES = 180;
@@ -24,11 +26,32 @@ const CAPTURE_WINDOW_MINUTES = 180;
 export function NflGamedayView({ data }: { data: NflGamedayData }) {
   const router = useRouter();
   const [pending, startTransition] = React.useTransition();
-  const [busy, setBusy] = React.useState<"context" | "generate" | null>(null);
+  const [busy, setBusy] = React.useState<"context" | "generate" | "add" | null>(null);
+  const [addingId, setAddingId] = React.useState<string | null>(null);
   const [msg, setMsg] = React.useState<string | null>(null);
 
   const allPicks = data.games.flatMap((g) => g.picks).concat(data.unmatchedPicks);
   const s = data.settings;
+
+  function addEdgeToBoard(edge: PrizePicksEdge) {
+    setBusy("add");
+    setAddingId(edge.propId);
+    setMsg(null);
+    startTransition(async () => {
+      const r = await addPropToBoardAction(edge.propId, {
+        line: edge.prizePicksLine,
+        direction: edge.direction,
+      });
+      setMsg(
+        r.ok
+          ? `Added ${edge.playerName} ${edge.direction === "OVER" ? "More" : "Less"} ${edge.prizePicksLine} ${edge.propType} to the board.`
+          : r.error ?? "Could not add prop.",
+      );
+      setAddingId(null);
+      setBusy(null);
+      router.refresh();
+    });
+  }
 
   function loadContext() {
     setBusy("context");
@@ -96,6 +119,15 @@ export function NflGamedayView({ data }: { data: NflGamedayData }) {
       </section>
 
       <RbOutAlerts alerts={data.rbOutAlerts} />
+
+      <PrizePicksScannerCard
+        sportLabel="NFL"
+        edges={data.prizePicksEdges}
+        totalProps={data.pendingPropCount}
+        pending={pending}
+        addingId={addingId}
+        onAddToBoard={addEdgeToBoard}
+      />
 
       {/* Actions */}
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card/80 p-3">

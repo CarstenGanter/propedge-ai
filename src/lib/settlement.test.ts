@@ -172,3 +172,52 @@ describe("pickLineLabel", () => {
     expect(pickLineLabel({ line: 22.5, underdogLine: 22.5 })).toEqual({ played: 22.5, books: null });
   });
 });
+
+describe("settleParlay in prizepicks_flex mode", () => {
+  const flex = (stake: number, legs: ("hit" | "miss" | "push" | "void" | "pending")[]) =>
+    settleParlay(stake, 10, legs, { payoutMode: "prizepicks_flex" });
+
+  it("pays official 5-Pick Flex tiers: 5/5 = 10x, 4/5 = 2x, 3/5 = 0.4x partial, 2/5 = 0x", () => {
+    expect(flex(5, ["hit", "hit", "hit", "hit", "hit"])).toEqual({
+      status: "won", payout: 50, profitLoss: 45, rule: "prizepicks_flex_win",
+    });
+    expect(flex(5, ["hit", "hit", "hit", "hit", "miss"])).toEqual({
+      status: "won", payout: 10, profitLoss: 5, rule: "prizepicks_flex_win",
+    });
+    expect(flex(5, ["hit", "hit", "hit", "miss", "miss"])).toEqual({
+      status: "lost", payout: 2, profitLoss: -3, rule: "prizepicks_flex_partial",
+    });
+    expect(flex(5, ["hit", "hit", "miss", "miss", "miss"])).toEqual({
+      status: "lost", payout: 0, profitLoss: -5, rule: "prizepicks_flex_loss",
+    });
+  });
+
+  it("reverts a 5-Flex with 1 push down to 4-Flex (4/4 = 6x, 3/4 = 1.5x)", () => {
+    expect(flex(5, ["hit", "hit", "hit", "hit", "push"])).toEqual({
+      status: "won", payout: 30, profitLoss: 25, rule: "prizepicks_flex_win",
+    });
+    expect(flex(5, ["hit", "hit", "hit", "miss", "push"])).toEqual({
+      status: "won", payout: 7.5, profitLoss: 2.5, rule: "prizepicks_flex_win",
+    });
+  });
+
+  it("pays official 6-Pick Flex tiers and refunds if pushes drop active legs under 2", () => {
+    expect(flex(5, ["hit", "hit", "hit", "hit", "hit", "hit"])).toEqual({
+      status: "won", payout: 125, profitLoss: 120, rule: "prizepicks_flex_win",
+    });
+    expect(flex(5, ["hit", "push", "push", "void", "void"])).toEqual({
+      status: "void", payout: 5, profitLoss: 0, rule: "refund_under_two_legs",
+    });
+  });
+
+  it("honors a receipt-verified confirmedPayout on a reverted PrizePicks Flex slip (2026-12-07: $5 -> $6.25)", () => {
+    expect(
+      settleParlay(5, 10, ["hit", "hit", "hit", "miss", "push"], {
+        payoutMode: "prizepicks_flex",
+        confirmedPayout: 6.25,
+      }),
+    ).toEqual({
+      status: "won", payout: 6.25, profitLoss: 1.25, rule: "reduced_confirmed",
+    });
+  });
+});

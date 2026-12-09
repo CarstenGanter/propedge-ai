@@ -93,7 +93,83 @@ export type SettlementRule =
   | "refund_under_two_legs"
   | "refund_single_team"
   | "reduced_needs_payout"
-  | "reduced_confirmed";
+  | "reduced_confirmed"
+  | "prizepicks_flex_win"
+  | "prizepicks_flex_partial"
+  | "prizepicks_flex_loss";
+
+export type SlipPayoutMode = "standard" | "prizepicks_flex";
+
+/**
+ * Official PrizePicks Flex Play standard-pick payout multipliers (total return
+ * including stake), keyed by active leg count (after any push/DNP reverts) →
+ * hits required → multiplier. Verified against prizepicks.com (2026-12):
+ *  - 6-Flex: 6/6 = 25x, 5/6 = 2x, 4/6 = 0.4x
+ *  - 5-Flex: 5/5 = 10x, 4/5 = 2x, 3/5 = 0.4x
+ *  - 4-Flex: 4/4 = 6x, 3/4 = 1.5x
+ *  - 3-Flex: 3/3 = 3x, 2/3 = 1.25x
+ *  - 2 active (reverted from 3-Flex): 2/2 = 3x (Power Play)
+ */
+export const PRIZEPICKS_FLEX_PAYOUTS: Record<number, Record<number, number>> = {
+  6: { 6: 25, 5: 2, 4: 0.4 },
+  5: { 5: 10, 4: 2, 3: 0.4 },
+  4: { 4: 6, 3: 1.5 },
+  3: { 3: 3, 2: 1.25 },
+  2: { 2: 3 },
+};
+
+/** Max (all-hit) multiplier for a PrizePicks Flex slip of `legs` picks. */
+export function prizePicksFlexMaxMultiplier(legs: number): number {
+  return PRIZEPICKS_FLEX_PAYOUTS[legs]?.[legs] ?? 10;
+}
+
+/**
+ * Settle a PrizePicks Flex Play slip (standard picks) with automatic push/DNP
+ * tier reversion: e.g. a 5-Flex with 1 push reverts to a 4-Flex. When a
+ * receipt-verified `confirmedPayout` is present, it always takes precedence
+ * (PrizePicks Flex multipliers can vary on reverted/localized/adjusted slips).
+ */
+export function settlePrizePicksFlex(
+  stake: number,
+  legs: ParlayLegResult[],
+  opts: { confirmedPayout?: number | null } = {},
+): EntrySettlement {
+  const rows = legs.map((l) => (typeof l === "string" ? { status: l, team: null } : { status: l.status, team: l.team ?? null }));
+  if (rows.length === 0 || rows.some((r) => r.status === "pending")) {
+    return { status: "pending", payout: null, profitLoss: null, rule: "pending" };
+  }
+  const refund = (rule: SettlementRule): EntrySettlement => ({ status: "void", payout: round2(stake), profitLoss: 0, rule });
+  const active = rows.filter((r) => r.status !== "push" && r.status !== "void");
+  if (active.length < 2) return refund("refund_under_two_legs");
+  if (active.every((r) => r.team != null) && new Set(active.map((r) => r.team)).size < 2) {
+    return refund("refund_single_team");
+  }
+  if (opts.confirmedPayout != null && Number.isFinite(opts.confirmedPayout) && opts.confirmedPayout >= 0) {
+    const payout = round2(opts.confirmedPayout);
+    const profitLoss = round2(payout - stake);
+    return {
+      status: payout >= stake ? "won" : "lost",
+      payout,
+      profitLoss,
+      rule: "reduced_confirmed",
+    };
+  }
+  const hits = active.filter((r) => r.status === "hit").length;
+  const table = PRIZEPICKS_FLEX_PAYOUTS[active.length];
+  if (!table) {
+    return { status: "provisional_reduced", payout: null, profitLoss: null, rule: "reduced_needs_payout" };
+  }
+  const mult = table[hits] ?? 0;
+  const payout = round2(stake * mult);
+  const profitLoss = round2(payout - stake);
+  if (mult >= 1) {
+    return { status: "won", payout, profitLoss, rule: "prizepicks_flex_win" };
+  }
+  if (mult > 0) {
+    return { status: "lost", payout, profitLoss, rule: "prizepicks_flex_partial" };
+  }
+  return { status: "lost", payout: 0, profitLoss: round2(-stake), rule: "prizepicks_flex_loss" };
+}
 
 export interface EntrySettlement {
   status: "pending" | "won" | "lost" | "void" | "provisional_reduced";
@@ -129,8 +205,11 @@ export function settleParlay(
   stake: number,
   multiplier: number,
   legs: ParlayLegResult[],
-  opts: { confirmedPayout?: number | null } = {},
+  opts: { confirmedPayout?: number | null; payoutMode?: SlipPayoutMode } = {},
 ): EntrySettlement {
+  if (opts.payoutMode === "prizepicks_flex") {
+    return settlePrizePicksFlex(stake, legs, { confirmedPayout: opts.confirmedPayout });
+  }
   const rows = legs.map((l) => (typeof l === "string" ? { status: l, team: null } : { status: l.status, team: l.team ?? null }));
   if (rows.length === 0 || rows.some((r) => r.status === "pending")) {
     return { status: "pending", payout: null, profitLoss: null, rule: "pending" };

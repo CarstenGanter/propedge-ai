@@ -18,7 +18,7 @@ import { createParlay } from "@/server/actions/parlays";
 import { formatCurrency, formatSignedCurrency } from "@/lib/utils/format";
 import type { SerializedPick } from "@/lib/dto";
 import { cn } from "@/lib/utils/cn";
-import { pickLineLabel } from "@/lib/settlement";
+import { pickLineLabel, prizePicksFlexMaxMultiplier, type SlipPayoutMode } from "@/lib/settlement";
 
 export function ParlayBuilder({
   picks,
@@ -45,7 +45,14 @@ export function ParlayBuilder({
   const [multiplier, setMultiplier] = React.useState(
     initialMultiplier != null && initialMultiplier > 0 ? String(initialMultiplier) : "3",
   );
+  const [payoutMode, setPayoutMode] = React.useState<SlipPayoutMode>("standard");
   const [placedReal, setPlacedReal] = React.useState(false);
+
+  React.useEffect(() => {
+    if (payoutMode === "prizepicks_flex" && selected.size >= 3 && selected.size <= 6) {
+      setMultiplier(String(prizePicksFlexMaxMultiplier(selected.size)));
+    }
+  }, [payoutMode, selected.size]);
   const [pending, startTransition] = React.useTransition();
   const [msg, setMsg] = React.useState<string | null>(null);
 
@@ -87,6 +94,7 @@ export function ParlayBuilder({
         pickIds: [...selected],
         placedReal,
         date,
+        payoutMode,
       });
       if (res.ok) {
         setSelected(new Set());
@@ -144,9 +152,51 @@ export function ParlayBuilder({
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
+          <div className="space-y-1.5">
+            <Label>Slip payout rules</Label>
+            <div className="grid grid-cols-2 gap-1.5 text-xs">
+              {(
+                [
+                  { id: "standard", label: "Underdog / Power" },
+                  { id: "prizepicks_flex", label: "PrizePicks Flex" },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setPayoutMode(m.id)}
+                  className={cn(
+                    "rounded-lg border px-2.5 py-2 font-medium transition-colors",
+                    payoutMode === m.id
+                      ? "border-success/50 bg-success/15 text-foreground"
+                      : "border-border text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            {payoutMode === "prizepicks_flex" && (
+              <p className="font-mono text-[11px] text-success">
+                {selected.size === 6
+                  ? "6-Flex: 6/6 = 25× · 5/6 = 2× · 4/6 = 0.4× (pushes revert down a tier)"
+                  : selected.size === 5
+                    ? "5-Flex: 5/5 = 10× · 4/5 = 2× · 3/5 = 0.4× (pushes revert to 4-Flex)"
+                    : selected.size === 4
+                      ? "4-Flex: 4/4 = 6× · 3/4 = 1.5× (pushes revert to 3-Flex)"
+                      : selected.size === 3
+                        ? "3-Flex: 3/3 = 3× · 2/3 = 1.25× (pushes revert to 2-Power)"
+                        : "Select 3–6 legs for PrizePicks Flex Play tier settlement."}
+              </p>
+            )}
+          </div>
           <div className="space-y-1">
             <Label>Name</Label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="My 3-leg" />
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={payoutMode === "prizepicks_flex" ? `PrizePicks ${selected.size || 5}-Flex` : "My 3-leg"}
+            />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">

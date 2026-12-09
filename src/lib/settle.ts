@@ -96,7 +96,10 @@ async function recalcParlayTx(tx: Tx, parlayId: string) {
     status: l.status as SettlementStatus,
     team: l.submittedTeam ?? l.pick.playerProp.playerTeamId,
   }));
-  const result = settleParlay(parlay.stake, parlay.payoutMultiplier, legs, { confirmedPayout: parlay.confirmedPayout });
+  const result = settleParlay(parlay.stake, parlay.payoutMultiplier, legs, {
+    confirmedPayout: parlay.confirmedPayout,
+    payoutMode: parlay.multiplierProvenance === "prizepicks_flex" ? "prizepicks_flex" : "standard",
+  });
   const writes = settlementWrites(result);
 
   // Set, never increment: re-running settlement writes the same values.

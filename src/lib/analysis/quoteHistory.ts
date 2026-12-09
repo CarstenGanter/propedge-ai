@@ -1,5 +1,5 @@
 import type { Direction } from "@/types";
-import { buildConsensus, consensusProbOver, type ConsensusModel, type RawQuote } from "./marketConsensus";
+import { buildConsensus, consensusSideProb, type ConsensusModel, type RawQuote } from "./marketConsensus";
 
 /**
  * The market as of a moment, from the odds store (pure, tested).
@@ -57,10 +57,8 @@ export function sideProbsAtLine(
   line: number,
   direction: Direction,
 ): { entryProb: number | null; closingProb: number | null } {
-  const side = (m: ConsensusModel | null) => {
-    if (!m) return null;
-    const over = consensusProbOver(m, line);
-    return direction === "OVER" ? over : 1 - over;
-  };
+  // Uses consensusSideProb (conditional on no-push) so whole-number push lines
+  // (e.g. Under 2 Receptions) never lump tie mass into the Under probability.
+  const side = (m: ConsensusModel | null) => (m ? consensusSideProb(m, line, direction) : null);
   return { entryProb: side(entry), closingProb: side(close) };
 }

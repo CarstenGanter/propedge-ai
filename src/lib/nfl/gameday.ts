@@ -15,6 +15,7 @@ import { nflSeasonForDate } from "./slate";
 import { marketsToDrop } from "@/lib/analysis/availability";
 import { rbOutAlerts } from "./rbOutAlertData";
 import type { RbOutAlert } from "./rbOutAlert";
+import { scanPrizePicksEdges, type PrizePicksEdge } from "@/lib/prizePicksScanner";
 
 export interface NflGamedayGame {
   game: NflGame;
@@ -32,6 +33,8 @@ export interface NflGamedayData {
   games: NflGamedayGame[];
   /** NFL picks for the date that could not be matched to an ESPN game. */
   unmatchedPicks: SerializedPick[];
+  /** Reliable PrizePicks fixed-payout +EV edges across ALL stored NFL props on this slate (even if Underdog didn't carry them). */
+  prizePicksEdges: PrizePicksEdge[];
   prevDate: string | null;
   nextDate: string | null;
   pickCount: number;
@@ -66,18 +69,32 @@ export interface NflGamedayData {
 
 /** Everything the /nfl page needs for a slate, reading contexts from cache only (never blocks on network). */
 export async function getNflGamedayData(date: string, today: string): Promise<NflGamedayData> {
-  const [slate, picksAll, teamPicks, settings, credits, pendingPropCount, prevDate, nextResolved] = await Promise.all([
+  const [slate, picksAll, teamPicks, settings, credits, pendingProps, prevDate, nextResolved] = await Promise.all([
     getNflSlate(date),
     getPicksForDate(date),
     getTeamPicksForDate(date),
     getSettings(),
     getOddsCredits(),
-    prisma.playerProp.count({ where: { date, sport: "NFL", status: "pending" } }),
+    prisma.playerProp.findMany({
+      where: { date, sport: "NFL", status: "pending" },
+      select: {
+        id: true,
+        playerName: true,
+        team: true,
+        opponent: true,
+        propType: true,
+        line: true,
+        marketDataJson: true,
+      },
+    }),
     previousNflSlateDate(date),
     resolveNflSlateDate(addDaysToSlate(date, 1)),
   ]);
 
   const picks = picksAll.filter((p) => p.prop.sport === "NFL");
+  const boardPropIds = new Set(picks.map((p) => p.playerPropId));
+  const prizePicksEdges = scanPrizePicksEdges(pendingProps, boardPropIds);
+  const pendingPropCount = pendingProps.length;
   const nflTeamPicks = teamPicks.filter((t) => t.league === "NFL");
   const contexts = await Promise.all(slate.map((g) => getCachedNflGameContext(g.eventId)));
 
@@ -120,6 +137,7 @@ export async function getNflGamedayData(date: string, today: string): Promise<Nf
     week: slate[0]?.week ?? null,
     games,
     unmatchedPicks: picks.filter((p) => !matched.has(p.id)),
+    prizePicksEdges,
     prevDate,
     nextDate: nextResolved?.date ?? null,
     pickCount: picks.length,

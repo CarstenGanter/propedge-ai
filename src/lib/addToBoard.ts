@@ -73,11 +73,40 @@ export async function scoreGameProps(date: string, gameId: string): Promise<Scor
   return out.sort((a, b) => b.model - a.model || a.playerName.localeCompare(b.playerName));
 }
 
-/** Put one prop on the board as a pick, ranked after everything already there. */
-export async function addPropToBoard(propId: string): Promise<{ ok: boolean; pickId?: string; error?: string }> {
-  const prop = await prisma.playerProp.findUnique({ where: { id: propId }, include: { picks: { select: { id: true } } } });
+/**
+ * Put one prop on the board as a pick, ranked after everything already there.
+ * When `override` is provided (e.g. from the PrizePicks +EV Scanner), updates
+ * the prop's played line and direction to the exact venue line/side BEFORE
+ * scoring and creating (or refreshing) the pick — so saving a PrizePicks slip
+ * freezes the real PrizePicks contract instead of the sportsbook line.
+ */
+export async function addPropToBoard(
+  propId: string,
+  override?: { line?: number; direction?: Direction },
+): Promise<{ ok: boolean; pickId?: string; error?: string }> {
+  let prop = await prisma.playerProp.findUnique({ where: { id: propId }, include: { picks: { select: { id: true } } } });
   if (!prop) return { ok: false, error: "Prop not found." };
-  if (prop.picks.length > 0) return { ok: true, pickId: prop.picks[0].id }; // already on the board
+
+  const needsOverride =
+    override != null &&
+    ((override.line != null && Number.isFinite(override.line) && override.line !== prop.underdogLine) ||
+      (override.direction != null && override.direction !== prop.direction));
+
+  if (needsOverride) {
+    const updated = await prisma.playerProp.update({
+      where: { id: prop.id },
+      data: {
+        ...(override.line != null && Number.isFinite(override.line)
+          ? { underdogLine: override.line, underdogLineAt: new Date(), underdogLineSource: "manual" }
+          : {}),
+        ...(override.direction != null ? { direction: override.direction } : {}),
+      },
+      include: { picks: { select: { id: true } } },
+    });
+    prop = updated;
+  }
+
+  if (prop.picks.length > 0 && !needsOverride) return { ok: true, pickId: prop.picks[0].id }; // already on the board
 
   const settings = await getSettings();
   const { bundle, analysis, entryProb } = await score(prop, settings);
@@ -86,6 +115,23 @@ export async function addPropToBoard(propId: string): Promise<{ ok: boolean; pic
   const teamId = bundle.playerStats?.playerTeamId;
   if (teamId && teamId !== prop.playerTeamId) {
     await prisma.playerProp.update({ where: { id: prop.id }, data: { playerTeamId: teamId } });
+  }
+
+  if (prop.picks.length > 0) {
+    const existingId = prop.picks[0].id;
+    await prisma.pick.update({
+      where: { id: existingId },
+      data: {
+        entryProb,
+        marketProb: analysis.marketProbability ?? null,
+        confidenceScore: analysis.confidenceScore,
+        edgeScore: analysis.edgeScore,
+        riskLevel: analysis.riskLevel,
+        reasoningSummary: analysis.reasoningSummary,
+        verdict: analysis.verdict,
+      },
+    });
+    return { ok: true, pickId: existingId };
   }
 
   const last = await prisma.pick.aggregate({ where: { date: prop.date }, _max: { rank: true } });

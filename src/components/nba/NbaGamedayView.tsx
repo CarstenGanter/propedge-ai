@@ -3,34 +3,28 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Activity, Calculator, CalendarDays, ChevronLeft, ChevronRight, Plus, RefreshCcw, Sparkles, Target } from "lucide-react";
+import { Activity, Calculator, CalendarDays, ChevronLeft, ChevronRight, RefreshCcw, Sparkles, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState, PageHeader, StatCard } from "@/components/common";
 import { PickCard } from "@/components/PickCard";
+import { PrizePicksScannerCard } from "@/components/PrizePicksScannerCard";
 import { UnderdogLineTable } from "@/components/nfl/UnderdogLineTable";
 import { NflSlipsPanel } from "@/components/nfl/NflSlipsPanel";
 import { NbaFetchButton } from "./NbaFetchButton";
 import { NbaGameCard } from "./NbaGameCard";
 import { addNbaPropToBoardAction, generateNbaPicksAction, refreshNbaInjuriesAction } from "@/server/actions/nba";
-import { PRIZEPICKS_FIVE_FLEX_BAR, PRIZEPICKS_LEG_BAR, valueVerdict } from "@/lib/analysis/pickemMath";
-import { cn } from "@/lib/utils/cn";
 import { formatSlate } from "@/lib/utils/dates";
 import type { NbaGamedayData } from "@/lib/nba/gameday";
+import type { PrizePicksEdge } from "@/lib/prizePicksScanner";
 
 export function NbaGamedayView({ data }: { data: NbaGamedayData }) {
   const router = useRouter();
   const [pending, startTransition] = React.useTransition();
   const [busy, setBusy] = React.useState<"rank" | "injuries" | "add" | null>(null);
   const [addingId, setAddingId] = React.useState<string | null>(null);
-  const [ppMode, setPpMode] = React.useState<"flex5" | "power5">("flex5");
   const [msg, setMsg] = React.useState<string | null>(null);
-
-  const ppBar = ppMode === "flex5" ? PRIZEPICKS_FIVE_FLEX_BAR : PRIZEPICKS_LEG_BAR;
-  const visiblePpEdges = data.prizePicksEdges.filter((e) =>
-    ppMode === "flex5" ? valueVerdict(e.flexValue) === "edge" : valueVerdict(e.value) === "edge",
-  );
 
   const allPicks = data.games.flatMap((g) => g.picks).concat(data.unmatchedPicks);
   const s = data.settings;
@@ -63,13 +57,20 @@ export function NbaGamedayView({ data }: { data: NbaGamedayData }) {
     });
   }
 
-  function addEdgeToBoard(propId: string) {
+  function addEdgeToBoard(edge: PrizePicksEdge) {
     setBusy("add");
-    setAddingId(propId);
+    setAddingId(edge.propId);
     setMsg(null);
     startTransition(async () => {
-      const r = await addNbaPropToBoardAction(propId);
-      setMsg(r.ok ? "Added NBA prop to the board (no credits used)." : r.error ?? "Could not add prop.");
+      const r = await addNbaPropToBoardAction(edge.propId, {
+        line: edge.prizePicksLine,
+        direction: edge.direction,
+      });
+      setMsg(
+        r.ok
+          ? `Added ${edge.playerName} ${edge.direction === "OVER" ? "More" : "Less"} ${edge.prizePicksLine} ${edge.propType} to the board.`
+          : r.error ?? "Could not add prop.",
+      );
       setAddingId(null);
       setBusy(null);
       router.refresh();
@@ -226,101 +227,14 @@ export function NbaGamedayView({ data }: { data: NbaGamedayData }) {
       )}
       {msg && <Note>{msg}</Note>}
 
-      {/* Slate-Wide NBA PrizePicks +EV Scanner (catches edges even if Underdog didn't carry the prop) */}
-      {data.prizePicksEdges.length > 0 && (
-        <Card className="border-success/35 bg-success/[0.04]">
-          <CardHeader>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardTitle className="flex flex-wrap items-center gap-2 text-base">
-                <span className="size-2 rounded-full bg-success animate-pulse" aria-hidden="true" />
-                <span>NBA PrizePicks +EV Scanner ({visiblePpEdges.length})</span>
-                <Badge variant="success" className="font-mono text-[11px]">
-                  Clears {(ppBar * 100).toFixed(2)}% bar by +2%+
-                </Badge>
-              </CardTitle>
-              <div className="flex items-center gap-1 text-xs">
-                {(["flex5", "power5"] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setPpMode(m)}
-                    className={cn(
-                      "rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors",
-                      ppMode === m
-                        ? "border-success/50 bg-success/20 text-foreground"
-                        : "border-border text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {m === "flex5" ? "5-Flex (54.3%)" : "5-Power (54.9%)"}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <CardDescription>
-              Reliable sportsbook consensus lines (&lt; 6h fresh) where PrizePicks&apos; fixed payout is mispriced —
-              scanned across all {data.pendingPropCount} stored NBA props tonight.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {visiblePpEdges.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                No props clear 5-Power ({(PRIZEPICKS_LEG_BAR * 100).toFixed(2)}%) by +2%+; switch to 5-Flex (54.25%) to see {data.prizePicksEdges.length} flex-playable edge(s).
-              </p>
-            ) : (
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 tabular-nums">
-              {visiblePpEdges.map((edge) => {
-                const evPct = ((ppMode === "flex5" ? edge.flexValue : edge.value) - 1) * 100;
-                return (
-                  <div
-                    key={edge.propId}
-                    className="flex flex-col justify-between gap-2.5 rounded-xl border border-success/25 bg-background/85 p-3.5 text-xs"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold text-foreground">{edge.playerName}</div>
-                        <div className="text-[11px] text-muted-foreground">
-                          {edge.team} vs {edge.opponent}
-                        </div>
-                      </div>
-                      <span className="shrink-0 rounded-md bg-success/15 px-2 py-0.5 font-mono text-xs font-bold text-success">
-                        +{evPct.toFixed(1)}% EV
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between font-mono text-xs">
-                      <span className="font-semibold text-foreground">
-                        {edge.direction === "OVER" ? "More" : "Less"} {edge.prizePicksLine} {edge.propType}
-                      </span>
-                      <span className="text-muted-foreground">Books {edge.booksLine}</span>
-                    </div>
-
-                    <div className="flex items-center justify-between border-t border-border pt-2">
-                      <span className="font-mono text-[11px] text-success">
-                        {(edge.prob * 100).toFixed(1)}% · {edge.source === "EXACT_LINE" ? "3-Book Exact" : "Curve"}
-                      </span>
-                      {edge.onBoard ? (
-                        <span className="font-mono text-[11px] text-muted-foreground">On board ✓</span>
-                      ) : (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="secondary"
-                          disabled={pending}
-                          onClick={() => addEdgeToBoard(edge.propId)}
-                        >
-                          <Plus className="h-3 w-3" />
-                          {addingId === edge.propId ? "Adding…" : "Add to board"}
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+      <PrizePicksScannerCard
+        sportLabel="NBA"
+        edges={data.prizePicksEdges}
+        totalProps={data.pendingPropCount}
+        pending={pending}
+        addingId={addingId}
+        onAddToBoard={addEdgeToBoard}
+      />
 
       {data.games.length === 0 ? (
         <EmptyState

@@ -5,32 +5,15 @@ import { getSettings } from "@/lib/settings";
 import { hasKey } from "@/lib/providers/config";
 import { getOddsCredits } from "@/lib/providerCache";
 import { addDaysToSlate } from "@/lib/utils/dates";
-import { consensusOf, parseSnapshot } from "@/lib/marketSnapshot";
-import { bestPrizePicksSide, prizePicksFlexValue, prizePicksValue } from "@/lib/analysis/venues";
-import { valueVerdict } from "@/lib/analysis/pickemMath";
-import type { LineReadSource } from "@/lib/analysis/marketConsensus";
 import { teamsMatch } from "@/lib/utils/teamName";
 import { fetchLeagueInjuries, type PlayerInjuryEntry } from "@/lib/providers/live/espnInjuries";
+import { scanPrizePicksEdges, type PrizePicksEdge } from "@/lib/prizePicksScanner";
 import type { SerializedPick } from "@/lib/dto";
 import type { ScoringProfile } from "@/types";
 import { findNbaGame, getNbaSlate, previousNbaSlateDate, resolveNbaSlateDate, type NbaGame } from "./schedule";
 import { NBA_DEFAULT_MARKETS, NBA_DEFAULT_MAX_GAMES } from "./slate";
 
-export interface NbaPrizePicksEdge {
-  propId: string;
-  playerName: string;
-  team: string;
-  opponent: string;
-  propType: string;
-  direction: "OVER" | "UNDER";
-  prizePicksLine: number;
-  booksLine: number;
-  prob: number;
-  value: number;
-  flexValue: number;
-  source: LineReadSource;
-  onBoard: boolean;
-}
+export type NbaPrizePicksEdge = PrizePicksEdge;
 
 export interface NbaGameInjuries {
   away: PlayerInjuryEntry[];
@@ -132,36 +115,7 @@ export async function getNbaGamedayData(date: string, today: string): Promise<Nb
   });
 
   // Scan ALL stored pending NBA props for reliable, fresh (<6h) PrizePicks fixed-payout +EV edges.
-  const now = new Date();
-  const prizePicksEdges: NbaPrizePicksEdge[] = [];
-  for (const prop of pendingProps) {
-    const snap = parseSnapshot(prop.marketDataJson);
-    const ppLine = snap?.venues?.prizepicks;
-    if (ppLine == null) continue;
-    const consensus = consensusOf(snap, { asOf: now });
-    if (!consensus) continue;
-    const best = bestPrizePicksSide(consensus, ppLine);
-    if (!best.read.priced || !best.read.reliable) continue;
-    const value = prizePicksValue(best.read);
-    const flexValue = prizePicksFlexValue(best.read);
-    if (valueVerdict(flexValue) !== "edge") continue;
-    prizePicksEdges.push({
-      propId: prop.id,
-      playerName: prop.playerName,
-      team: prop.team,
-      opponent: prop.opponent,
-      propType: prop.propType,
-      direction: best.dir,
-      prizePicksLine: ppLine,
-      booksLine: consensus.referenceLine,
-      prob: best.read.probAtVenue,
-      value,
-      flexValue,
-      source: best.read.source,
-      onBoard: boardPropIds.has(prop.id),
-    });
-  }
-  prizePicksEdges.sort((a, b) => (a.source === "EXACT_LINE" ? 0 : 1) - (b.source === "EXACT_LINE" ? 0 : 1) || b.flexValue - a.flexValue);
+  const prizePicksEdges = scanPrizePicksEdges(pendingProps, boardPropIds);
 
   return {
     date,

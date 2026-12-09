@@ -81,6 +81,14 @@ describe("sideProbsAtLine", () => {
   it("is null where a side has no market", () => {
     expect(sideProbsAtLine(null, close, 14.5, "OVER").entryProb).toBeNull();
   });
+
+  it("keeps push mass out of UNDER on whole-number count lines (e.g. Under 2 Receptions)", () => {
+    const recEntry = buildConsensus("Receptions", [{ book: "fanduel", line: 1.5, over: -140, under: 110 }]).model!;
+    const r = sideProbsAtLine(recEntry, recEntry, 2, "UNDER");
+    const rawUnderPlusPush = 1 - consensusProbOver(recEntry, 2);
+    // Conditional P(under | no push) must be strictly less than P(under) + P(push).
+    expect(r.entryProb!).toBeLessThan(rawUnderPlusPush - 0.05);
+  });
 });
 
 describe("flattenEventQuotes", () => {

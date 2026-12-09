@@ -11,6 +11,7 @@ import {
 } from "@/lib/nfl/ingest";
 import { generatePicksForDate, type GenerationSummary } from "@/lib/generate";
 import { addPropToBoard, scoreGameProps, type ScoredProp } from "@/lib/addToBoard";
+import type { Direction } from "@/types";
 
 function revalidateNfl() {
   for (const p of ["/nfl", "/picks", "/parlays", "/results", "/analytics", "/"]) revalidatePath(p);
@@ -55,8 +56,11 @@ export async function scoreGamePropsAction(date: string, gameId: string): Promis
  * Free: put one prop on the board as a pick, leaving every other pick alone.
  * Unlike a re-rank this is safe after games have started.
  */
-export async function addPropToBoardAction(propId: string): Promise<{ ok: boolean; error?: string }> {
-  const r = await addPropToBoard(propId);
+export async function addPropToBoardAction(
+  propId: string,
+  override?: { line?: number; direction?: Direction },
+): Promise<{ ok: boolean; error?: string }> {
+  const r = await addPropToBoard(propId, override);
   revalidateNfl();
   return { ok: r.ok, error: r.error };
 }

@@ -27,6 +27,8 @@ export async function createParlay(input: {
   quoteStatus?: string | null;
   /** RECOMMENDED | TRACKED_NEGATIVE_EV | SIMULATED — forced to SIMULATED when not placed. */
   entryIntent?: string | null;
+  /** "prizepicks_flex" enables PrizePicks Flex Play tier settlement (5/5=10x, 4/5=2x, 3/5=0.4x, push reverts). */
+  payoutMode?: "standard" | "prizepicks_flex";
 }): Promise<{ ok: boolean; id?: string; error?: string }> {
   if (input.pickIds.length < 2) {
     return { ok: false, error: "A parlay needs at least 2 legs." };
@@ -80,6 +82,7 @@ export async function createParlay(input: {
       placedReal: Boolean(input.placedReal),
       isDemo: picks.every((p) => p.isDemo),
       ...meta,
+      ...(input.payoutMode === "prizepicks_flex" ? { multiplierProvenance: "prizepicks_flex" } : {}),
       entryIntent,
       legs: { create: legs.map((l) => l.row) },
     },
