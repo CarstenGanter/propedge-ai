@@ -5,14 +5,35 @@
 
 const COMBINING = new RegExp("[\\u0300-\\u036f]", "g");
 
+// ESPN often abbreviates city prefixes ("LA Clippers", "NY Giants") while
+// The Odds API spells them out ("Los Angeles Clippers", "New York Giants").
+const CITY_ABBREVS: readonly [RegExp, string][] = [
+  [/^la\b/, "los angeles"],
+  [/^ny\b/, "new york"],
+  [/^sf\b/, "san francisco"],
+  [/^tb\b/, "tampa bay"],
+  [/^kc\b/, "kansas city"],
+  [/^ne\b/, "new england"],
+  [/^gb\b/, "green bay"],
+  [/^no\b/, "new orleans"],
+  [/^lv\b/, "las vegas"],
+];
+
 export function normalizeTeamName(s: string): string {
-  return s
+  let out = s
     .toLowerCase()
     .normalize("NFD")
     .replace(COMBINING, "")
     .replace(/[^a-z0-9\s]/g, "")
     .replace(/\s+/g, " ")
     .trim();
+  for (const [re, full] of CITY_ABBREVS) {
+    if (re.test(out)) {
+      out = out.replace(re, full);
+      break;
+    }
+  }
+  return out;
 }
 
 /** True when two team names refer to the same team (exact or substring). */

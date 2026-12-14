@@ -1,23 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { decideCapture, inCaptureWindow, minutesUntil, CAPTURE_WINDOW, type UncapturedGame } from "./autoCapture";
+import { decideCapture, inCaptureWindow, minutesUntil, CAPTURE_WINDOW, MIN_PICK_AGE_MINUTES, type UncapturedGame } from "./autoCapture";
 
 const KICKOFF = "2026-09-25T00:15:00Z"; // Thursday 8:15 PM ET
 const at = (iso: string) => new Date(iso);
-const game = (gameId: string, kickoffISO: string, picks = 1): UncapturedGame => ({
+const game = (gameId: string, kickoffISO: string, picks = 1, oldestPickAt?: string): UncapturedGame => ({
   gameId,
   kickoffISO,
   home: `Home ${gameId}`,
   away: `Away ${gameId}`,
   picks,
+  ...(oldestPickAt ? { oldestPickAt } : {}),
 });
 const NONE = new Set<string>();
 
 describe("inCaptureWindow", () => {
-  it("opens 60 minutes out and closes 20 minutes out", () => {
-    expect(inCaptureWindow(KICKOFF, at("2026-09-24T23:14:00Z"))).toBe(false); // 61 min
-    expect(inCaptureWindow(KICKOFF, at("2026-09-24T23:15:00Z"))).toBe(true); // 60 min
-    expect(inCaptureWindow(KICKOFF, at("2026-09-24T23:55:00Z"))).toBe(true); // 20 min
-    expect(inCaptureWindow(KICKOFF, at("2026-09-24T23:56:00Z"))).toBe(false); // 19 min
+  it("opens 25 minutes out and closes 5 minutes out", () => {
+    expect(inCaptureWindow(KICKOFF, at("2026-09-24T23:49:00Z"))).toBe(false); // 26 min
+    expect(inCaptureWindow(KICKOFF, at("2026-09-24T23:50:00Z"))).toBe(true); // 25 min
+    expect(inCaptureWindow(KICKOFF, at("2026-09-25T00:10:00Z"))).toBe(true); // 5 min
+    expect(inCaptureWindow(KICKOFF, at("2026-09-25T00:11:00Z"))).toBe(false); // 4 min
   });
 
   it("is closed once the game has started", () => {
@@ -51,7 +52,7 @@ describe("decideCapture", () => {
   });
 
   it("captures only the games that are due", () => {
-    const d = decideCapture([game("a", early), game("b", late)], NONE, at("2026-09-27T16:20:00Z"));
+    const d = decideCapture([game("a", early), game("b", late)], NONE, at("2026-09-27T16:45:00Z"));
     expect(d).toEqual({ action: "capture", games: [game("a", early)] });
   });
 
@@ -59,18 +60,35 @@ describe("decideCapture", () => {
   // 1pm games were in the window, so it re-bought every 1pm game. Only games
   // that hold an uncaptured pick may ever be fetched.
   it("does not fetch a game in the window when its picks are already captured", () => {
-    const d = decideCapture([game("late", late)], NONE, at("2026-09-27T16:15:00Z"));
+    const d = decideCapture([game("late", late)], NONE, at("2026-09-27T16:45:00Z"));
     expect(d.action).toBe("skip");
-    expect(d.action === "skip" && d.reason).toMatch(/next game with uncaptured picks in 250 min/);
+    expect(d.action === "skip" && d.reason).toMatch(/next game with uncaptured picks in 220 min/);
   });
 
   // The other half: a pick that never matches (prop pulled) must not re-buy
   // its game every 15 minutes.
   it("never attempts the same game twice", () => {
-    const d = decideCapture([game("a", early)], new Set(["a"]), at("2026-09-27T16:30:00Z"));
+    const d = decideCapture([game("a", early)], new Set(["a"]), at("2026-09-27T16:45:00Z"));
     expect(d).toEqual({
       action: "skip",
       reason: "1 game(s) in the window were already attempted — not paying twice",
+    });
+  });
+
+  // The 2026-12-13 bug: picks created 1-2 minutes before the capture run
+  // produce identical opening and closing lines for 4 wasted credits.
+  it("skips a game whose picks were just fetched inside MIN_PICK_AGE_MINUTES", () => {
+    const fresh = game("a", early, 1, "2026-09-27T16:40:00Z"); // 5 min old at 16:45
+    const d = decideCapture([fresh], NONE, at("2026-09-27T16:45:00Z"));
+    expect(d).toEqual({
+      action: "skip",
+      reason: `1 game(s) in the window were fetched less than ${MIN_PICK_AGE_MINUTES} min ago — skipping duplicate odds pull`,
+    });
+
+    const aged = game("a", early, 1, "2026-09-27T16:00:00Z"); // 45 min old at 16:45
+    expect(decideCapture([aged], NONE, at("2026-09-27T16:45:00Z"))).toEqual({
+      action: "capture",
+      games: [aged],
     });
   });
 

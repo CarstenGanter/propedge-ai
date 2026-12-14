@@ -30,6 +30,14 @@ export interface ScannablePropRow {
 }
 
 /**
+ * Rushing Yards lines at or below this threshold are predominantly pocket QBs,
+ * whose rushing outcomes are heavily zero-inflated and left-skewed by kneel-downs
+ * (e.g. -1 to -3 yds). Symmetric curve extrapolation badly overstates edges here;
+ * exact-line 3-book prices are still allowed because sportsbooks price kneel-downs in.
+ */
+export const MIN_RUSHING_CURVE_LINE = 7.5;
+
+/**
  * Scan every pending prop on a slate for reliable, fresh (< 6h) PrizePicks
  * fixed-payout +EV edges (clearing the 5-Pick Flex 54.25% bar by at least +2%).
  * Exact-line 3-book edges sort ahead of curve reads, then by highest 5-Flex EV.
@@ -48,6 +56,13 @@ export function scanPrizePicksEdges(
     if (!consensus) continue;
     const best = bestPrizePicksSide(consensus, ppLine);
     if (!best.read.priced || !best.read.reliable) continue;
+    if (
+      best.read.source === "CURVE" &&
+      prop.propType === "Rushing Yards" &&
+      Math.min(ppLine, consensus.referenceLine) <= MIN_RUSHING_CURVE_LINE
+    ) {
+      continue;
+    }
     const value = prizePicksValue(best.read);
     const flexValue = prizePicksFlexValue(best.read);
     if (valueVerdict(flexValue) !== "edge") continue;

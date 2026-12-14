@@ -1,6 +1,6 @@
 import type { MarketContext, ScorablePropInput } from "@/types";
 import { consensusOf, parseSnapshot } from "@/lib/marketSnapshot";
-import { readAtLine } from "@/lib/analysis/marketConsensus";
+import { consensusSideProb, readAtLine } from "@/lib/analysis/marketConsensus";
 import { demoMarket } from "./demoData";
 import type { ProviderContext } from "./config";
 import { hasKey } from "./config";
@@ -39,7 +39,9 @@ export const liveOddsProvider: OddsProvider = {
           marketLine: m.marketLine ?? prop.marketLine ?? undefined,
           ...(consensus
             ? {
-                probOverAtLine: read!.pOver,
+                // Conditional on no push so whole-number count lines (e.g. PrizePicks 4 Assists)
+                // match the venue scanner and don't count pushes as losses on Over / wins on Under.
+                probOverAtLine: consensusSideProb(consensus, prop.line, "OVER"),
                 atLine: prop.line,
                 // This line's own evidence: an exact line needs its own three
                 // agreeing groups; a curve read needs the whole market reliable

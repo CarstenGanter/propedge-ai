@@ -666,5 +666,5 @@ export function leaveOneBookOut(propType: string, raw: RawQuote[], method: "lega
  * board was judging from the wrong side.
  */
 export function favouredSide(m: ConsensusModel, line: number): Direction {
-  return consensusProbOver(m, line) >= 0.5 ? "OVER" : "UNDER";
+  return consensusSideProb(m, line, "OVER") >= 0.5 ? "OVER" : "UNDER";
 }

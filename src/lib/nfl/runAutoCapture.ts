@@ -25,13 +25,14 @@ async function uncapturedGames(date: string): Promise<UncapturedGame[]> {
     },
     select: {
       placedReal: true,
+      createdAt: true,
       playerProp: {
         select: { gameId: true, gameStartTime: true, team: true, opponent: true, line: true, underdogLine: true, marketDataJson: true },
       },
     },
   });
   const byGame = new Map<string, UncapturedGame>();
-  for (const { placedReal, playerProp: p } of picks) {
+  for (const { placedReal, createdAt, playerProp: p } of picks) {
     // A pick with no kickoff time cannot be placed in the window; skipping it
     // costs a closing line, while guessing could cost credits.
     if (!p.gameStartTime) continue;
@@ -40,10 +41,14 @@ async function uncapturedGames(date: string): Promise<UncapturedGame[]> {
     const consensus = consensusOf(parseSnapshot(p.marketDataJson));
     if (!placedReal && consensus && !pricedAt(consensus, playedLine(p.line, p.underdogLine))) continue;
     const gameId = p.gameId ?? `${p.team}|${p.opponent}`;
+    const createdISO = createdAt.toISOString();
     const g = byGame.get(gameId);
-    if (g) g.picks++;
+    if (g) {
+      g.picks++;
+      if (!g.oldestPickAt || createdISO < g.oldestPickAt) g.oldestPickAt = createdISO;
+    }
     // Odds API props store the home side as `team`.
-    else byGame.set(gameId, { gameId, kickoffISO: p.gameStartTime.toISOString(), home: p.team, away: p.opponent, picks: 1 });
+    else byGame.set(gameId, { gameId, kickoffISO: p.gameStartTime.toISOString(), home: p.team, away: p.opponent, picks: 1, oldestPickAt: createdISO });
   }
   return [...byGame.values()];
 }

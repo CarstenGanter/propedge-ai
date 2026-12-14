@@ -12,6 +12,8 @@ export interface ResultLookup {
   note?: string;
   /** The game is final but the player is in no section of its box score. */
   absentFromBoxScore?: boolean;
+  /** The game is final and the box score confirms DNP (0 minutes / didNotPlay): void/push. */
+  dnp?: boolean;
 }
 
 export interface ResultsProvider {
@@ -122,6 +124,14 @@ export function lookupFromBoxStat(b: BoxStat): ResultLookup {
   switch (b.kind) {
     case "stat":
       return { actualResult: b.value, source: "ESPN box score", resolved: true };
+    case "dnp":
+      return {
+        actualResult: null,
+        source: "ESPN box score",
+        resolved: false,
+        dnp: true,
+        note: "Player recorded 0 minutes (DNP) in the final ESPN box score — voided.",
+      };
     case "absent":
       return {
         actualResult: null,

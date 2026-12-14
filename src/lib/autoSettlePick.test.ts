@@ -5,10 +5,11 @@ const settledCalls: { id: string; opts: Record<string, unknown> }[] = [];
 const cache = new Map<string, string>();
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/generate", () => ({ propToScorable: (p: unknown) => p }));
+let nextLookup: Record<string, unknown> = { actualResult: null, source: "ESPN", resolved: false, absentFromBoxScore: true, note: "not in the box score" };
 vi.mock("@/lib/providers", () => ({
   settlementContext: () => ({ demo: false, enableWebResearch: true }),
   usableResult: (_p: unknown, r: { resolved: boolean }) => r.resolved,
-  lookupResult: async () => ({ actualResult: null, source: "ESPN", resolved: false, absentFromBoxScore: true, note: "not in the box score" }),
+  lookupResult: async () => nextLookup,
 }));
 vi.mock("@/lib/settle", () => ({ settlePickById: async (id: string, opts: Record<string, unknown>) => void settledCalls.push({ id, opts }) }));
 vi.mock("@/lib/providerCache", () => ({
@@ -44,6 +45,7 @@ describe("createSettler", () => {
   beforeEach(() => {
     settledCalls.splice(0);
     cache.clear();
+    nextLookup = { actualResult: null, source: "ESPN", resolved: false, absentFromBoxScore: true, note: "not in the box score" };
   });
 
   it("grades an NFL player missing from the box score from nflverse snap counts, appending the note", async () => {
@@ -59,5 +61,32 @@ describe("createSettler", () => {
     expect(settledCalls).toEqual([]);
     expect([...cache.keys()]).toEqual(["settle:snaps-manual:pick-Nobody Here"]);
     expect((await settler.settle(pick("Nobody Here", null))).kind).toBe("unresolved");
+  });
+
+  it("voids an NBA pick when ESPN confirms DNP (0 minutes) instead of grading 0 as a hit", async () => {
+    nextLookup = {
+      actualResult: null,
+      source: "ESPN box score",
+      resolved: false,
+      dnp: true,
+      note: "Player recorded 0 minutes (DNP) in the final ESPN box score — voided.",
+    };
+    const nbaPick = {
+      id: "pick-kornet",
+      isDemo: false,
+      playerProp: {
+        sport: "NBA",
+        playerName: "Luke Kornet",
+        espnAthleteId: null,
+        propType: "Rebounds",
+        team: "San Antonio Spurs",
+        opponent: "Los Angeles Clippers",
+        date: "2026-12-13",
+        gameId: null,
+      },
+    } as never;
+    const outcome = await createSettler({ enableWebResearch: true }).settle(nbaPick);
+    expect(outcome).toEqual({ kind: "settled", via: "box-score" });
+    expect(settledCalls[0].opts).toMatchObject({ status: "void", actualResult: null });
   });
 });

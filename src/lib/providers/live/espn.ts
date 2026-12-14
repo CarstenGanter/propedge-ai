@@ -233,6 +233,7 @@ const STAT_MATCHERS: Record<string, string[]> = {
 export interface EspnBoxAthlete {
   athlete?: { displayName?: string };
   stats?: string[];
+  didNotPlay?: boolean;
 }
 export interface EspnStatGroup {
   name?: string;
@@ -323,6 +324,8 @@ function rowsOf(groups: EspnStatGroup[], name: string): EspnBoxAthlete[] {
  */
 export type BoxStat =
   | { kind: "stat"; value: number }
+  /** Listed in the final box score as DNP (didNotPlay flag or 0 minutes played): void/push. */
+  | { kind: "dnp" }
   /** The final box score lists the player nowhere: likely inactive or never on the field. */
   | { kind: "absent" }
   /** The player is there but the stat can't be read (key renamed, placeholder cell). */
@@ -397,9 +400,20 @@ const BASKETBALL_BOX_KEYS: Record<string, { key: string; part?: "first" }[]> = {
   "steals+blocks": [{ key: "steals" }, { key: "blocks" }],
 };
 
+/** True when a basketball minutes cell indicates 0 minutes played ("0", "0:00", "0.0", "--", ""). */
+function isZeroMinutes(raw: string | undefined): boolean {
+  if (raw == null) return false;
+  const s = raw.trim();
+  if (s === "" || s === "--") return true;
+  if (/^0+(?::0+)?$/.test(s)) return true;
+  const n = Number(s);
+  return Number.isFinite(n) && n === 0;
+}
+
 /**
  * Pure basketball box-score reader (exported for tests). A player who dressed
- * and did not play is listed with no stats or with "--" cells: absent.
+ * and did not play is listed with `didNotPlay: true`, 0 minutes, no stats, or
+ * "--" cells — never graded as a real 0 stat line.
  */
 export function basketballBoxStat(groups: EspnStatGroup[], playerName: string, propType: string): BoxStat {
   const spec = BASKETBALL_BOX_KEYS[propType.toLowerCase()];
@@ -412,9 +426,12 @@ export function basketballBoxStat(groups: EspnStatGroup[], playerName: string, p
     .flatMap((g) => rowsOf([g], who.name).map((row) => ({ g, row })));
   if (hits.length > 1) return { kind: "ambiguous" };
   for (const { g, row } of hits) {
+    if (row.didNotPlay === true) return { kind: "dnp" };
     const keys = g.keys ?? [];
     const stats = row.stats ?? [];
     if (stats.length === 0 || stats.every((c) => c.trim() === "--" || c.trim() === "")) return { kind: "absent" };
+    const minIdx = keys.indexOf("minutes");
+    if (minIdx >= 0 && minIdx < stats.length && isZeroMinutes(stats[minIdx])) return { kind: "dnp" };
     let total = 0;
     for (const { key } of spec) {
       const raw = stats[keys.indexOf(key)];

@@ -46,9 +46,18 @@ describe("footballBoxStat", () => {
 describe("basketballBoxStat", () => {
   const keys = ["minutes", "points", "rebounds", "assists"];
   const group = (stats: string[]): EspnStatGroup => ({ keys, athletes: [{ athlete: { displayName: "Napheesa Collier" }, stats }] });
-  it("reads a DNP row (no stats, or all placeholders) as absent", () => {
+  it("reads a DNP row (no stats, or all placeholders) as absent, and 0 minutes or didNotPlay as dnp", () => {
     expect(basketballBoxStat([group([])], "Napheesa Collier", "Points")).toEqual({ kind: "absent" });
     expect(basketballBoxStat([group(["--", "--", "--", "--"])], "Napheesa Collier", "Points")).toEqual({ kind: "absent" });
+    expect(basketballBoxStat([group(["0", "0", "0", "0"])], "Napheesa Collier", "Rebounds")).toEqual({ kind: "dnp" });
+    expect(basketballBoxStat([group(["0:00", "0", "0", "0"])], "Napheesa Collier", "Rebounds")).toEqual({ kind: "dnp" });
+    expect(
+      basketballBoxStat(
+        [{ keys, athletes: [{ athlete: { displayName: "Napheesa Collier" }, didNotPlay: true, stats: [] }] }],
+        "Napheesa Collier",
+        "Rebounds",
+      ),
+    ).toEqual({ kind: "dnp" });
     expect(basketballBoxStat([group(["25", "15", "6", "3"])], "Napheesa Collier", "Pts+Reb+Ast")).toEqual({ kind: "stat", value: 24 });
   });
 });
@@ -63,5 +72,6 @@ describe("lookupFromBoxStat", () => {
     }
     expect(lookupFromBoxStat({ kind: "unavailable", reason: "the ESPN box score couldn't be fetched" }).note).toBe("The ESPN box score couldn't be fetched — retried later, or settle manually.");
     expect(lookupFromBoxStat({ kind: "stat", value: 0 })).toEqual({ actualResult: 0, source: "ESPN box score", resolved: true });
+    expect(lookupFromBoxStat({ kind: "dnp" })).toMatchObject({ actualResult: null, resolved: false, dnp: true });
   });
 });

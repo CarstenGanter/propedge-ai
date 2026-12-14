@@ -40,6 +40,14 @@ export function createSettler(settings: { enableWebResearch: boolean }) {
         await settlePickById(pick.id, { actualResult: r.actualResult });
         return { kind: "settled", via: "box-score" };
       }
+      if (r.dnp) {
+        await settlePickById(pick.id, {
+          status: "void",
+          actualResult: null,
+          appendNote: r.note ?? "DNP (0 minutes played) in ESPN box score — voided.",
+        });
+        return { kind: "settled", via: "box-score" };
+      }
       if (!(r.absentFromBoxScore && pick.playerProp.sport === "NFL")) return { kind: "unresolved", note: r.note ?? "Manual settlement required." };
       const cachedManual = await cacheGet<string>(manualKey(pick.id), MANUAL_RECHECK_MS);
       if (cachedManual) return { kind: "unresolved", note: `Not in the box score; nflverse can't settle it: ${cachedManual.value}` };
