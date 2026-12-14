@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db/client";
-import { playedLine } from "@/lib/settlement";
+import { playedLine, PRIZEPICKS_FLEX_PAYOUTS } from "@/lib/settlement";
+import { addPropToBoard } from "@/lib/addToBoard";
 import { recalcParlay } from "@/lib/settle";
 import { freezeLegContract, legSettlement } from "@/lib/legContract";
 import { capEntryIntent, normalizeEntryMeta } from "@/lib/analysis/entryIntent";
@@ -10,10 +11,10 @@ import { decisionLineRead, decisionQuoteRecord, isExactLineConsensus } from "@/l
 import { parlayPayout } from "@/lib/analysis/parlayCorrelation";
 import { todaySlate } from "@/lib/utils/dates";
 import { syncPickTakenFlags } from "@/lib/takenFlags";
-import type { SettlementStatus } from "@/types";
+import type { Direction, SettlementStatus } from "@/types";
 
 function revalidateAll() {
-  for (const p of ["/", "/parlays", "/analytics", "/results"]) revalidatePath(p);
+  for (const p of ["/", "/parlays", "/analytics", "/results", "/nfl", "/nba"]) revalidatePath(p);
 }
 
 export async function createParlay(input: {
@@ -155,4 +156,48 @@ export async function confirmReducedPayout(id: string, payout: number): Promise<
   await recalcParlay(id);
   revalidateAll();
   return { ok: true };
+}
+
+/**
+ * One-click PrizePicks Flex Play builder: adds each selected cross-sport
+ * PrizePicks edge to the board at its exact PrizePicks line/direction, then
+ * creates a `prizepicks_flex` parlay with the matching Flex Play top multiplier.
+ */
+export async function createPrizePicksFlexSlip(input: {
+  legs: { propId: string; line: number; direction: Direction }[];
+  stake: number;
+  placedReal: boolean;
+  name?: string;
+  date?: string;
+}): Promise<{ ok: boolean; id?: string; error?: string }> {
+  const n = input.legs.length;
+  const table = PRIZEPICKS_FLEX_PAYOUTS[n];
+  if (!table || n < 3 || n > 6) {
+    return { ok: false, error: "PrizePicks Flex Play supports 3 to 6 legs (5-Flex is optimal)." };
+  }
+  if (!Number.isFinite(input.stake) || input.stake <= 0) {
+    return { ok: false, error: "Stake must be greater than $0." };
+  }
+
+  const pickIds: string[] = [];
+  for (const leg of input.legs) {
+    const added = await addPropToBoard(leg.propId, { line: leg.line, direction: leg.direction });
+    if (!added.ok || !added.pickId) {
+      return { ok: false, error: added.error ?? "Failed to add one of the selected PrizePicks legs." };
+    }
+    pickIds.push(added.pickId);
+  }
+
+  const date = input.date ?? todaySlate();
+  return createParlay({
+    name: input.name?.trim() || `PrizePicks ${n}-Flex (${date})`,
+    stake: input.stake,
+    payoutMultiplier: table[n] ?? 10,
+    pickIds,
+    placedReal: input.placedReal,
+    date,
+    quoteStatus: "PLATFORM_CONFIRMED",
+    entryIntent: "RECOMMENDED",
+    payoutMode: "prizepicks_flex",
+  });
 }

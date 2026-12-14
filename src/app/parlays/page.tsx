@@ -2,13 +2,18 @@ import { ParlayBuilder } from "@/components/ParlayBuilder";
 import { ParlaysList } from "@/components/ParlaysList";
 import { TeamParlayBuilder } from "@/components/TeamParlayBuilder";
 import { TeamParlaysList } from "@/components/TeamParlaysList";
+import { CrossSportFlexBuilderCard } from "@/components/CrossSportFlexBuilderCard";
 import { PageHeader, SectionHeading } from "@/components/common";
 import {
+  getBankrollRecords,
   getParlays,
   getPicksForParlayBuilder,
   getTeamParlays,
   getTeamPicksForParlayBuilder,
 } from "@/lib/queries";
+import { getTodayCrossSportFlexPool } from "@/lib/prizePicksToday";
+import { summarizeBankroll } from "@/lib/analytics";
+import { canonicalLedger } from "@/lib/ledger";
 import { getSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
@@ -25,13 +30,16 @@ export default async function ParlaysPage({
   const initialMultiplier = params.mult != null && Number.isFinite(Number(params.mult)) ? Number(params.mult) : undefined;
   const slateDate = params.date && DATE_RE.test(params.date) ? params.date : undefined;
 
-  const [picks, parlays, teamPicks, teamParlays, settings] = await Promise.all([
+  const [picks, parlays, teamPicks, teamParlays, settings, bankroll, flexPool] = await Promise.all([
     getPicksForParlayBuilder({ includeDate: slateDate }),
     getParlays(),
     getTeamPicksForParlayBuilder(),
     getTeamParlays(),
     getSettings(),
+    getBankrollRecords(),
+    getTodayCrossSportFlexPool(),
   ]);
+  const bankrollSummary = summarizeBankroll(canonicalLedger(bankroll, "All").entries, settings.bankrollStartingAmount);
 
   return (
     <div className="space-y-10">
@@ -45,6 +53,16 @@ export default async function ParlaysPage({
             you avoid over-concentrated risk. Parlays are high variance.
           </>
         }
+      />
+
+      <CrossSportFlexBuilderCard
+        today={flexPool.today}
+        candidates={flexPool.selection.candidates}
+        initialSelectedIds={flexPool.selection.selected.map((e) => e.propId)}
+        totalScannedProps={flexPool.totalScannedProps}
+        scannedPropsBySport={flexPool.scannedPropsBySport}
+        currentBankroll={bankrollSummary.currentBankroll}
+        defaultStake={settings.defaultStake}
       />
 
       <section className="space-y-4">
@@ -64,6 +82,16 @@ export default async function ParlaysPage({
           <ParlaysList parlays={parlays} />
         </div>
       </section>
+
+      <CrossSportFlexBuilderCard
+        today={flexPool.today}
+        candidates={flexPool.selection.candidates}
+        initialSelectedIds={flexPool.selection.selected.map((e) => e.propId)}
+        totalScannedProps={flexPool.totalScannedProps}
+        scannedPropsBySport={flexPool.scannedPropsBySport}
+        currentBankroll={bankrollSummary.currentBankroll}
+        defaultStake={settings.defaultStake}
+      />
 
       <section className="space-y-4">
         <SectionHeading

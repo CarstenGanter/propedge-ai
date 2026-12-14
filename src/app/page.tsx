@@ -16,6 +16,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatCard, EmptyState, SectionHeading } from "@/components/common";
 import { PickCard } from "@/components/PickCard";
 import { DemoDataBadge } from "@/components/badges";
+import { CrossSportFlexBuilderCard } from "@/components/CrossSportFlexBuilderCard";
+import { getTodayCrossSportFlexPool } from "@/lib/prizePicksToday";
 import {
   getAllPickRecords,
   getAllTeamRecords,
@@ -33,13 +35,14 @@ import { formatSlate, isoWeekKey, monthKey, todaySlate } from "@/lib/utils/dates
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const [settings, records, bankroll, latestDate, pending, teamRecords] = await Promise.all([
+  const [settings, records, bankroll, latestDate, pending, teamRecords, flexPool] = await Promise.all([
     getSettings(),
     getAllPickRecords(),
     getBankrollRecords(),
     getLatestPickDate(),
     getPendingPicks(),
     getAllTeamRecords(),
+    getTodayCrossSportFlexPool(),
   ]);
 
   const record = computeRecord(records);
@@ -166,6 +169,17 @@ export default async function DashboardPage() {
           icon={<Percent className="h-5 w-5" />}
         />
       </div>
+
+      {/* Cross-Sport PrizePicks 5-Flex Slip Builder (NFL + NBA pooled) */}
+      <CrossSportFlexBuilderCard
+        today={flexPool.today}
+        candidates={flexPool.selection.candidates}
+        initialSelectedIds={flexPool.selection.selected.map((e) => e.propId)}
+        totalScannedProps={flexPool.totalScannedProps}
+        scannedPropsBySport={flexPool.scannedPropsBySport}
+        currentBankroll={summary.currentBankroll}
+        defaultStake={settings.defaultStake}
+      />
 
       {/* Discipline & Operating Guardrails Strip (Template 1 Proof Grid) */}
       <section aria-label="Operating rules" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

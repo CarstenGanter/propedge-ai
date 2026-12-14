@@ -1,6 +1,10 @@
 import "server-only";
 import { prisma } from "@/lib/db/client";
 import {
+  buildPrizePicksScorecard,
+  type PrizePicksScorecard,
+} from "@/lib/prizePicksScorecard";
+import {
   pickToRecord,
   serializeBankrollEntry,
   serializeParlay,
@@ -341,4 +345,49 @@ export async function getTeamPicksForParlayBuilder(): Promise<SerializedTeamPick
     take: 60,
   });
   return picks.map(serializeTeamPick);
+}
+
+/**
+ * Historical PrizePicks +EV Scanner scorecard across all stored non-demo props
+ * that carried a PrizePicks venue quote (replayed at fetch time, zero lookahead).
+ */
+export async function getPrizePicksScannerScorecard(sport?: string): Promise<PrizePicksScorecard> {
+  const rows = await prisma.playerProp.findMany({
+    where: {
+      isDemo: false,
+      ...(sport && sport !== "All" ? { sport } : {}),
+      marketDataJson: { contains: '"prizepicks"' },
+    },
+    select: {
+      id: true,
+      date: true,
+      sport: true,
+      playerName: true,
+      team: true,
+      opponent: true,
+      propType: true,
+      line: true,
+      status: true,
+      actualResult: true,
+      marketDataJson: true,
+      picks: { select: { placedReal: true } },
+    },
+  });
+
+  return buildPrizePicksScorecard(
+    rows.map((r) => ({
+      id: r.id,
+      date: r.date,
+      sport: r.sport,
+      playerName: r.playerName,
+      team: r.team,
+      opponent: r.opponent,
+      propType: r.propType,
+      line: r.line,
+      status: r.status,
+      actualResult: r.actualResult,
+      marketDataJson: r.marketDataJson,
+      placedReal: r.picks.some((p) => p.placedReal),
+    })),
+  );
 }

@@ -9,7 +9,9 @@ import {
   getPropModelInputs,
   getTeamModelInputs,
   getLineEdgeInputs,
+  getPrizePicksScannerScorecard,
 } from "@/lib/queries";
+import { PrizePicksScorecardPanel } from "@/components/PrizePicksScorecardPanel";
 import { summarizeLineEdge, MIN_DECIDED_FOR_SIGNAL, type LineEdgeSummary } from "@/lib/analysis/lineEdge";
 import { getSettings } from "@/lib/settings";
 import { ledgerViews, type LedgerExclusions } from "@/lib/ledger";
@@ -57,7 +59,7 @@ export default async function AnalyticsPage({
   const scope: AccuracyScope = params.scope === "mine" ? "mine" : "all";
   const sportParam = params.sport ?? "All";
 
-  const [allRecords, bankroll, settings, teamRecords, propModel, teamModel, lineEdgeInputs] = await Promise.all([
+  const [allRecords, bankroll, settings, teamRecords, propModel, teamModel, lineEdgeInputs, ppScorecard] = await Promise.all([
     getAllPickRecords(),
     getBankrollRecords(),
     getSettings(),
@@ -65,6 +67,7 @@ export default async function AnalyticsPage({
     getPropModelInputs(),
     getTeamModelInputs(),
     getLineEdgeInputs(sportParam === "All" ? undefined : sportParam),
+    getPrizePicksScannerScorecard(sportParam === "All" ? undefined : sportParam),
   ]);
   const lineEdge = summarizeLineEdge(lineEdgeInputs);
 
@@ -303,6 +306,9 @@ export default async function AnalyticsPage({
       <Tabs defaultValue="market">
         <TabsList>
           <TabsTrigger value="market">Model vs market</TabsTrigger>
+          <TabsTrigger value="prizepicks">
+            PrizePicks Scanner{ppScorecard.overall.decided > 0 ? ` (${ppScorecard.overall.hits}-${ppScorecard.overall.misses})` : ""}
+          </TabsTrigger>
           <TabsTrigger value="accuracy">Accuracy</TabsTrigger>
           <TabsTrigger value="pl">Profit / Loss</TabsTrigger>
           <TabsTrigger value="calibration">Calibration</TabsTrigger>
@@ -311,6 +317,10 @@ export default async function AnalyticsPage({
 
         <TabsContent value="market">
           <MarketSkillPanel sections={[skillPrimary, ...skillLive, skillSecondary]} roi={roi} overGap={overGap} />
+        </TabsContent>
+
+        <TabsContent value="prizepicks">
+          <PrizePicksScorecardPanel scorecard={ppScorecard} />
         </TabsContent>
 
         <TabsContent value="accuracy" className="space-y-4">
