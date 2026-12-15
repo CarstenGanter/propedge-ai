@@ -1,9 +1,10 @@
 import "server-only";
 import { prisma } from "@/lib/db/client";
 import { fetchLeagueInjuries, type PlayerInjuryEntry } from "@/lib/providers/live/espnInjuries";
-import { todaySlate } from "@/lib/utils/dates";
-import { teamsMatch } from "@/lib/utils/teamName";
+import { normalizeTeamName, teamsMatch } from "@/lib/utils/teamName";
+import { parseSnapshot } from "@/lib/marketSnapshot";
 import { getNbaSlate, type NbaGame } from "./schedule";
+import { todayNbaSlate } from "./slate";
 import {
   detectNbaLineupShocks,
   type NbaLineupShockAlert,
@@ -18,9 +19,18 @@ function medianNum(vals: number[]): number | null {
   return s.length % 2 === 1 ? s[mid] : 0.5 * (s[mid - 1] + s[mid]);
 }
 
+function normPlayerName(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/\b(jr|sr|ii|iii|iv|v)\b\.?/g, "")
+    .replace(/[^a-z0-9\s]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /**
- * Load NBA Star-Out Lineup Shock alerts for a game night using only free ESPN
- * schedules/injuries + local historical NBA prop baselines (0 Odds API credits).
+ * Load NBA Star-Out Lineup Shock alerts for an Eastern game night using only
+ * free ESPN schedules/injuries + local historical NBA prop baselines (0 credits).
  */
 export async function getNbaLineupShocks(opts?: {
   date?: string;
@@ -29,7 +39,7 @@ export async function getNbaLineupShocks(opts?: {
   now?: Date;
 }): Promise<NbaLineupShockAlert[]> {
   const now = opts?.now ?? new Date();
-  const date = opts?.date ?? todaySlate();
+  const date = opts?.date ?? todayNbaSlate(now);
 
   const [games, injuries] = await Promise.all([
     opts?.games ? Promise.resolve(opts.games) : getNbaSlate(date),
@@ -43,13 +53,20 @@ export async function getNbaLineupShocks(opts?: {
 
   const eventIds = upcoming.map((g) => g.eventId);
 
-  const [changeRows, recentNbaProps, todayEventProps] = await Promise.all([
+  // Build ESPN teamId -> displayName lookup from tonight's slate so resolved playerTeamId maps directly.
+  const espnTeamNameById = new Map<string, string>();
+  for (const g of games) {
+    if (g.home.id) espnTeamNameById.set(g.home.id, g.home.name);
+    if (g.away.id) espnTeamNameById.set(g.away.id, g.away.name);
+  }
+
+  const [changeRows, recentNbaProps, todayProps, recentQuotes] = await Promise.all([
     prisma.injuryStatusChange.findMany({
       where: { eventId: { in: eventIds } },
       orderBy: { detectedAt: "asc" },
       select: { eventId: true, team: true, playerName: true, fromStatus: true, toStatus: true, detectedAt: true },
     }),
-    // Recent NBA props give us free historical Points/Rebounds/Assists baselines to identify Stars vs bench players.
+    // Recent NBA props give free historical Points/Rebounds/Assists baselines to identify Stars vs bench players.
     prisma.playerProp.findMany({
       where: {
         isDemo: false,
@@ -59,12 +76,14 @@ export async function getNbaLineupShocks(opts?: {
       orderBy: { createdAt: "desc" },
       take: 1500,
       select: {
+        date: true,
+        gameId: true,
         playerName: true,
+        playerTeamId: true,
         team: true,
         opponent: true,
         propType: true,
         line: true,
-        createdAt: true,
       },
     }),
     prisma.playerProp.findMany({
@@ -72,36 +91,81 @@ export async function getNbaLineupShocks(opts?: {
         isDemo: false,
         sport: "NBA",
         date,
-        gameId: { in: eventIds },
       },
-      select: { gameId: true, updatedAt: true },
+      select: { gameId: true, team: true, opponent: true, marketDataJson: true },
+    }),
+    prisma.oddsQuote.findMany({
+      where: {
+        sportKey: "basketball_nba",
+        fetchedAt: { gte: new Date(now.getTime() - 24 * 3_600_000) },
+      },
+      orderBy: { fetchedAt: "desc" },
+      take: 500,
+      select: { homeTeam: true, awayTeam: true, fetchedAt: true },
     }),
   ]);
 
-  // Build per-player Points/Rebounds/Assists baselines + best-guess team from recent NBA props.
+  // Build per-player baselines + distinct-game team attribution (never counts multiple
+  // prop rows in the same game, which previously caused 1-game away players to tie and
+  // get assigned to the home opponent).
   const agg = new Map<
     string,
-    { playerName: string; teams: Map<string, number>; pts: number[]; reb: number[]; ast: number[]; pra: number[] }
+    {
+      playerName: string;
+      resolvedTeamId: string | null;
+      teamGames: Map<string, Set<string>>;
+      canonicalTeamName: Map<string, string>;
+      pts: number[];
+      reb: number[];
+      ast: number[];
+      pra: number[];
+    }
   >();
+
   for (const r of recentNbaProps) {
-    const key = r.playerName.trim().toLowerCase();
+    const key = normPlayerName(r.playerName);
     let entry = agg.get(key);
     if (!entry) {
-      entry = { playerName: r.playerName, teams: new Map(), pts: [], reb: [], ast: [], pra: [] };
+      entry = {
+        playerName: r.playerName,
+        resolvedTeamId: null,
+        teamGames: new Map(),
+        canonicalTeamName: new Map(),
+        pts: [],
+        reb: [],
+        ast: [],
+        pra: [],
+      };
       agg.set(key, entry);
     }
-    // Count how often each side appears; a player's true team appears across multiple games against different opponents.
-    entry.teams.set(r.team, (entry.teams.get(r.team) ?? 0) + 1);
-    entry.teams.set(r.opponent, (entry.teams.get(r.opponent) ?? 0) + 1);
+    if (!entry.resolvedTeamId && r.playerTeamId) entry.resolvedTeamId = r.playerTeamId;
+
+    const pair = [normalizeTeamName(r.team), normalizeTeamName(r.opponent)].sort().join("~");
+    const gKey = `${r.date}|${r.gameId ?? pair}`;
+    for (const rawTeam of [r.team, r.opponent]) {
+      const nt = normalizeTeamName(rawTeam);
+      if (!nt) continue;
+      if (!entry.canonicalTeamName.has(nt)) entry.canonicalTeamName.set(nt, rawTeam);
+      let gSet = entry.teamGames.get(nt);
+      if (!gSet) {
+        gSet = new Set();
+        entry.teamGames.set(nt, gSet);
+      }
+      gSet.add(gKey);
+    }
+
     if (r.propType === "Points") entry.pts.push(r.line);
     else if (r.propType === "Rebounds") entry.reb.push(r.line);
     else if (r.propType === "Assists") entry.ast.push(r.line);
     else if (r.propType === "Pts+Reb+Ast") entry.pra.push(r.line);
   }
 
-  // Also cross-check against ESPN's injury feed team names when present.
+  // Normalized ESPN injury-feed player -> team lookup
   const injTeamByPlayer = new Map<string, string>();
-  for (const i of injuries) injTeamByPlayer.set(i.playerName.trim().toLowerCase(), i.teamName);
+  for (const i of injuries) {
+    const k = normPlayerName(i.playerName);
+    if (k && i.teamName) injTeamByPlayer.set(k, i.teamName);
+  }
 
   const baselines: NbaPlayerBaseline[] = [];
   for (const [key, entry] of agg.entries()) {
@@ -115,16 +179,18 @@ export async function getNbaLineupShocks(opts?: {
         : null;
     const praLine = directPra ?? summedPra;
 
-    // Infer the player's actual team: prefer ESPN injury team if listed, else the team appearing in the most games.
-    let teamName: string | null = injTeamByPlayer.get(key) ?? null;
+    // 1) ESPN injury feed team (authoritative), 2) ESPN playerTeamId from scoring,
+    // 3) strictly unique leader across >=2 distinct games (never breaks 1-game ties toward home team).
+    let teamName: string | null =
+      injTeamByPlayer.get(key) ??
+      (entry.resolvedTeamId ? espnTeamNameById.get(entry.resolvedTeamId) ?? null : null);
+
     if (!teamName) {
-      const sortedTeams = [...entry.teams.entries()].sort((a, b) => b[1] - a[1]);
-      if (sortedTeams.length > 0) {
-        // Only lock in a team if they played for it across at least 2 distinct appearances (or it's on tonight's slate).
-        const tonightMatch = sortedTeams.find(([t]) =>
-          upcoming.some((g) => teamsMatch(t, g.home.name) || teamsMatch(t, g.away.name)),
-        );
-        teamName = (sortedTeams[0][1] >= 2 ? sortedTeams[0][0] : tonightMatch?.[0]) ?? null;
+      const counts = [...entry.teamGames.entries()]
+        .map(([nt, set]) => ({ nt, n: set.size }))
+        .sort((a, b) => b.n - a.n);
+      if (counts.length > 0 && counts[0].n >= 2 && counts[0].n > (counts[1]?.n ?? 0)) {
+        teamName = entry.canonicalTeamName.get(counts[0].nt) ?? null;
       }
     }
 
@@ -147,12 +213,32 @@ export async function getNbaLineupShocks(opts?: {
     detectedAtISO: c.detectedAt.toISOString(),
   }));
 
+  // Derive true last-odds-fetch time per event from OddsQuote.fetchedAt and snapshot.fetchedAt
+  // (never PlayerProp.updatedAt, which changes on addPropToBoard / scoring without a fresh odds fetch).
   const lastFetchedByEvent = new Map<string, string>();
-  for (const p of todayEventProps) {
-    if (!p.gameId) continue;
-    const iso = p.updatedAt.toISOString();
-    const prev = lastFetchedByEvent.get(p.gameId);
-    if (!prev || iso > prev) lastFetchedByEvent.set(p.gameId, iso);
+  const recordFetch = (eventId: string, iso: string) => {
+    const prev = lastFetchedByEvent.get(eventId);
+    if (!prev || iso > prev) lastFetchedByEvent.set(eventId, iso);
+  };
+  for (const q of recentQuotes) {
+    const match = upcoming.find(
+      (g) =>
+        (teamsMatch(g.home.name, q.homeTeam) && teamsMatch(g.away.name, q.awayTeam)) ||
+        (teamsMatch(g.home.name, q.awayTeam) && teamsMatch(g.away.name, q.homeTeam)),
+    );
+    if (match) recordFetch(match.eventId, q.fetchedAt.toISOString());
+  }
+  for (const p of todayProps) {
+    const fetchedAt = parseSnapshot(p.marketDataJson)?.fetchedAt;
+    if (!fetchedAt) continue;
+    const match =
+      (p.gameId ? upcoming.find((g) => g.eventId === p.gameId) : undefined) ??
+      upcoming.find(
+        (g) =>
+          (teamsMatch(g.home.name, p.team) && teamsMatch(g.away.name, p.opponent)) ||
+          (teamsMatch(g.home.name, p.opponent) && teamsMatch(g.away.name, p.team)),
+      );
+    if (match) recordFetch(match.eventId, fetchedAt);
   }
 
   return detectNbaLineupShocks({

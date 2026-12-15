@@ -264,7 +264,7 @@ export function NbaGamedayView({ data }: { data: NbaGamedayData }) {
           </div>
 
           <div className="lg:sticky lg:top-20 lg:self-start">
-            <NflSlipsPanel picks={allPicks} date={data.date} defaultStake={s.defaultStake} />
+            <NflSlipsPanel picks={allPicks} date={data.date} defaultStake={s.defaultStake} sportLabel="NBA" />
           </div>
         </div>
       )}

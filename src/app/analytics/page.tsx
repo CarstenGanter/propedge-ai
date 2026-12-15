@@ -57,17 +57,32 @@ export default async function AnalyticsPage({
 }) {
   const params = await searchParams;
   const scope: AccuracyScope = params.scope === "mine" ? "mine" : "all";
-  const sportParam = params.sport ?? "All";
+  const rawSportParam = params.sport?.trim();
+  const explicitAll = rawSportParam != null && rawSportParam.toLowerCase() === "all";
 
-  const [allRecords, bankroll, settings, teamRecords, propModel, teamModel, lineEdgeInputs, ppScorecard] = await Promise.all([
+  const [allRecords, bankroll, settings, teamRecords, propModel, teamModel] = await Promise.all([
     getAllPickRecords(),
     getBankrollRecords(),
     getSettings(),
     getAllTeamRecords(),
     getPropModelInputs(),
     getTeamModelInputs(),
-    getLineEdgeInputs(sportParam === "All" ? undefined : sportParam),
-    getPrizePicksScannerScorecard(sportParam === "All" ? undefined : sportParam),
+  ]);
+
+  // Resolve the active sport BEFORE loading sport-scoped LineEdge and PrizePicks Scorecard
+  // so every card on the page stays 100% in sync with the active filter pill.
+  const realRecords = allRecords.filter((r) => !r.isDemo);
+  const sportsPresent = [...new Set(realRecords.map((r) => r.sport))].sort();
+  const matchedSport = rawSportParam
+    ? sportsPresent.find((s) => s.toLowerCase() === rawSportParam.toLowerCase())
+    : undefined;
+  const sport = explicitAll
+    ? "All"
+    : matchedSport ?? defaultSport(realRecords);
+
+  const [lineEdgeInputs, ppScorecard] = await Promise.all([
+    getLineEdgeInputs(sport === "All" ? undefined : sport),
+    getPrizePicksScannerScorecard(sport === "All" ? undefined : sport),
   ]);
   const lineEdge = summarizeLineEdge(lineEdgeInputs);
 
@@ -104,16 +119,6 @@ export default async function AnalyticsPage({
 
   // Accuracy views are scoped; demo-seeded picks are excluded so synthetic
   // results never inflate a real hit rate.
-  const realRecords = allRecords.filter((r) => !r.isDemo);
-  const sportsPresent = [...new Set(realRecords.map((r) => r.sport))].sort();
-  // Default to the sport actually being bet rather than pooling every sport the
-  // board has ever touched. A retired sport averaged into the headline answers a
-  // question nobody asked, and can dominate it outright.
-  const sport = sportsPresent.includes(sportParam)
-    ? sportParam
-    : params.sport === "All"
-      ? "All"
-      : defaultSport(realRecords);
   const records = filterRecords(allRecords, { scope, sport });
   const mineCount = filterRecords(allRecords, { scope: "mine", sport }).length;
   const allCount = filterRecords(allRecords, { scope: "all", sport }).length;

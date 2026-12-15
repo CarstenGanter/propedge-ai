@@ -2,8 +2,8 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { AlertTriangle, Check, CheckCircle2, Layers, Sparkles, Target, Zap } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { AlertTriangle, Check, CheckCircle2, Copy, Layers, Sparkles, Target, Zap } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,8 +12,10 @@ import {
   hasTwoTeams,
   prizePicksFlexSlipEV,
   recommendedFlexStake,
+  selectBestFlexSlip,
   type CrossSportPrizePicksEdge,
 } from "@/lib/prizePicksFlexBuilder";
+import { prizePicksFlexMaxMultiplier } from "@/lib/settlement";
 import { createPrizePicksFlexSlip } from "@/server/actions/parlays";
 import { cn } from "@/lib/utils/cn";
 
@@ -35,19 +37,53 @@ export function CrossSportFlexBuilderCard({
   defaultStake: number;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [selectedIds, setSelectedIds] = React.useState<string[]>(initialSelectedIds);
   const [placedReal, setPlacedReal] = React.useState(true);
   const [submitting, setSubmitting] = React.useState(false);
+  const [copied, setCopied] = React.useState(false);
   const [feedback, setFeedback] = React.useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  // Sync selection whenever `router.refresh()` brings in fresh edges (e.g., right after sniping a game)
+  // or drops started/stale props, so selectedIds never holds stale IDs.
+  const candidateKey = candidates.map((c) => c.propId).join(",");
+  const initialKey = initialSelectedIds.join(",");
+  React.useEffect(() => {
+    const valid = new Set(candidates.map((c) => c.propId));
+    setSelectedIds((prev) => {
+      const pruned = prev.filter((id) => valid.has(id));
+      if (pruned.length === 0 && initialSelectedIds.length > 0) return initialSelectedIds;
+      return pruned;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candidateKey, initialKey]);
 
   const selectedEdges = React.useMemo(
     () => candidates.filter((c) => selectedIds.includes(c.propId)),
     [candidates, selectedIds],
   );
 
+  // Live PrizePicks top multiplier (defaults to 10x for 5-Flex, 25x for 6-Flex, 6x for 4-Flex, 3x for 3-Flex,
+  // editable to e.g. 9x when PrizePicks dynamically trims a slip).
+  const defaultTopMult = selectedEdges.length >= 3 && selectedEdges.length <= 6
+    ? prizePicksFlexMaxMultiplier(selectedEdges.length)
+    : 10;
+  const [multText, setMultText] = React.useState<string>(String(defaultTopMult));
+  React.useEffect(() => {
+    setMultText(String(defaultTopMult));
+  }, [defaultTopMult]);
+  const parsedMult = Number(multText);
+  const effectiveTopMult = Number.isFinite(parsedMult) && parsedMult > 1 ? parsedMult : defaultTopMult;
+
   const economics = React.useMemo(
-    () => (selectedEdges.length >= 3 && selectedEdges.length <= 6 ? prizePicksFlexSlipEV(selectedEdges.map((e) => e.prob)) : null),
-    [selectedEdges],
+    () =>
+      selectedEdges.length >= 3 && selectedEdges.length <= 6
+        ? prizePicksFlexSlipEV(
+            selectedEdges.map((e) => ({ prob: e.prob, pPush: e.pPush })),
+            { topMultiplier: effectiveTopMult },
+          )
+        : null,
+    [selectedEdges, effectiveTopMult],
   );
 
   const kellyStake = React.useMemo(
@@ -55,17 +91,18 @@ export function CrossSportFlexBuilderCard({
     [currentBankroll, economics?.quarterKellyFraction, defaultStake],
   );
 
-  const [stakeText, setStakeText] = React.useState<string>(() => String(kellyStake));
+  const [stakeText, setStakeText] = React.useState<string>(() => String(kellyStake > 0 ? kellyStake : defaultStake));
   const [stakeTouched, setStakeTouched] = React.useState(false);
 
   React.useEffect(() => {
-    if (!stakeTouched) setStakeText(String(kellyStake));
-  }, [kellyStake, stakeTouched]);
+    if (!stakeTouched) setStakeText(String(kellyStake > 0 ? kellyStake : defaultStake));
+  }, [kellyStake, defaultStake, stakeTouched]);
 
   const parsedStake = Number(stakeText);
   const stakeValid = Number.isFinite(parsedStake) && parsedStake > 0;
   const stakePctOfBankroll = currentBankroll > 0 && stakeValid ? (parsedStake / currentBankroll) * 100 : 0;
   const overbetWarning = placedReal && currentBankroll > 0 && stakePctOfBankroll > 12;
+  const negativeEvWarning = economics != null && economics.ev <= 0;
 
   const twoTeamsOk = hasTwoTeams(selectedEdges);
   const canSubmit = selectedEdges.length >= 3 && selectedEdges.length <= 6 && twoTeamsOk && stakeValid && !submitting;
@@ -78,6 +115,14 @@ export function CrossSportFlexBuilderCard({
       .join(" + ");
   }, [selectedEdges]);
 
+  // Always show all currently selected edges even if a 2-team swap pulled one past index 12.
+  const visibleCandidates = React.useMemo(() => {
+    const head = candidates.slice(0, 12);
+    const seen = new Set(head.map((c) => c.propId));
+    const extras = selectedEdges.filter((e) => !seen.has(e.propId));
+    return [...head, ...extras];
+  }, [candidates, selectedEdges]);
+
   function toggle(propId: string) {
     setFeedback(null);
     setSelectedIds((prev) => {
@@ -85,6 +130,29 @@ export function CrossSportFlexBuilderCard({
       if (prev.length >= 6) return prev;
       return [...prev, propId];
     });
+  }
+
+  function quickSelect(targetLegs: 5 | 6) {
+    setFeedback(null);
+    const picked = selectBestFlexSlip(candidates, targetLegs).selected;
+    setSelectedIds(picked.map((e) => e.propId));
+  }
+
+  async function handleCopy() {
+    if (selectedEdges.length === 0) return;
+    const text = selectedEdges
+      .map(
+        (e) =>
+          `${e.sport} · ${e.playerName} — ${e.direction === "OVER" ? "More" : "Less"} ${e.prizePicksLine} ${e.propType}`,
+      )
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore clipboard restrictions
+    }
   }
 
   async function handleLogSlip() {
@@ -99,6 +167,7 @@ export function CrossSportFlexBuilderCard({
           direction: e.direction,
         })),
         stake: parsedStake,
+        payoutMultiplier: effectiveTopMult,
         placedReal,
         name: `PrizePicks ${selectedEdges.length}-Flex (${today})`,
         date: today,
@@ -108,10 +177,12 @@ export function CrossSportFlexBuilderCard({
       } else {
         setFeedback({
           kind: "ok",
-          text: `Logged ${selectedEdges.length}-Flex slip ($${parsedStake.toFixed(2)}, ${placedReal ? "Real" : "Simulated"}) — view on Parlays.`,
+          text: `Logged ${selectedEdges.length}-Flex slip ($${parsedStake.toFixed(2)}, ${effectiveTopMult}× top, ${placedReal ? "Real" : "Simulated"}).`,
         });
         router.refresh();
       }
+    } catch (e) {
+      setFeedback({ kind: "err", text: e instanceof Error ? e.message : "Could not save slip." });
     } finally {
       setSubmitting(false);
     }
@@ -131,7 +202,7 @@ export function CrossSportFlexBuilderCard({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle className="flex items-center gap-2 text-base">
               <Layers className="h-4 w-4 text-primary" />
-              Today&apos;s Best PrizePicks 5-Flex (Cross-Sport)
+              Today&apos;s Best PrizePicks 5/6-Flex (Cross-Sport)
             </CardTitle>
             <div className="flex items-center gap-2">
               <Button asChild size="xs" variant="secondary">
@@ -159,35 +230,33 @@ export function CrossSportFlexBuilderCard({
           <div>
             <CardTitle className="flex flex-wrap items-center gap-2 text-base sm:text-lg">
               <Sparkles className="h-4 w-4 text-success" />
-              <span>Today&apos;s Best PrizePicks 5-Flex</span>
-              <Badge variant={selectedEdges.length >= 5 ? "success" : "warning"} className="font-mono text-[11px]">
+              <span>Today&apos;s Best PrizePicks 5/6-Flex</span>
+              <Badge
+                variant={selectedEdges.length >= 5 && !negativeEvWarning ? "success" : "warning"}
+                className="font-mono text-[11px]"
+              >
                 {selectedEdges.length >= 5
-                  ? `5-Flex ready (${sportMix})`
+                  ? `${selectedEdges.length}-Flex ready (${sportMix})`
                   : `${candidates.length} edge${candidates.length === 1 ? "" : "s"} live · need ${Math.max(0, 5 - selectedEdges.length)} more for 5-Flex`}
               </Badge>
             </CardTitle>
             <CardDescription className="mt-1">
-              Pools fresh (&lt; 6h) NFL + NBA PrizePicks edges into one slip (1 prop/player, 2+ teams). Verify standard
-              lines (no Goblin/Demon) in the PrizePicks app before placing.
+              Pools fresh (&lt; 6h) NFL + NBA PrizePicks edges into one slip (1 prop/player, 2+ teams) with exact
+              whole-number push-reversion EV. Verify live top multiplier (e.g. 10× vs 9×) in PrizePicks before placing.
             </CardDescription>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() => setSelectedIds(candidates.slice(0, Math.min(5, candidates.length)).map((c) => c.propId))}
-            >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button type="button" size="xs" variant="outline" onClick={() => quickSelect(5)}>
               Select best 5
             </Button>
             {candidates.length >= 6 && (
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={() => setSelectedIds(candidates.slice(0, 6).map((c) => c.propId))}
-              >
-                6-Flex
+              <Button type="button" size="xs" variant="secondary" onClick={() => quickSelect(6)}>
+                Best 6-Flex (54.2%)
+              </Button>
+            )}
+            {selectedEdges.length > 0 && (
+              <Button type="button" size="xs" variant="ghost" onClick={handleCopy}>
+                <Copy className="h-3 w-3" /> {copied ? "Copied" : "Copy"}
               </Button>
             )}
           </div>
@@ -197,7 +266,7 @@ export function CrossSportFlexBuilderCard({
       <CardContent className="space-y-4">
         {/* Candidate Legs Grid */}
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 tabular-nums">
-          {candidates.slice(0, 12).map((edge) => {
+          {visibleCandidates.map((edge) => {
             const checked = selectedIds.includes(edge.propId);
             const evPct = (edge.flexValue - 1) * 100;
             const disabled = !checked && selectedIds.length >= 6;
@@ -260,8 +329,13 @@ export function CrossSportFlexBuilderCard({
                     >
                       {edge.source === "EXACT_LINE" ? "3-Book Exact" : "Curve"}
                     </span>
-                    {Number.isInteger(edge.prizePicksLine) && (
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Push</span>
+                    {edge.pPush > 0.01 && (
+                      <span
+                        className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                        title={`~${(edge.pPush * 100).toFixed(0)}% push chance (reverts slip down one tier)`}
+                      >
+                        Push {(edge.pPush * 100).toFixed(0)}%
+                      </span>
                     )}
                   </div>
                 </div>
@@ -274,11 +348,15 @@ export function CrossSportFlexBuilderCard({
         <div className="rounded-xl border border-border-strong bg-background/85 p-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 tabular-nums">
             <div>
-              <p className="kicker">Slip EV ({selectedEdges.length}-Flex)</p>
+              <p className="kicker">Push-Aware EV ({selectedEdges.length}-Flex)</p>
               <p
                 className={cn(
                   "mt-0.5 font-mono text-lg font-bold",
-                  economics && economics.ev > 0 ? "text-success" : "text-muted-foreground",
+                  economics == null
+                    ? "text-muted-foreground"
+                    : economics.ev > 0
+                      ? "text-success"
+                      : "text-danger",
                 )}
               >
                 {economics ? `${economics.ev >= 0 ? "+" : ""}${(economics.ev * 100).toFixed(1)}%` : "Pick 3–6 legs"}
@@ -291,6 +369,11 @@ export function CrossSportFlexBuilderCard({
                   ? `${(economics.pAnyCash * 100).toFixed(1)}% · ${(economics.pFullHit * 100).toFixed(1)}%`
                   : "—"}
               </p>
+              {economics && economics.pAnyPush > 0.05 && (
+                <p className="font-mono text-[10px] text-muted-foreground">
+                  {(economics.pAnyPush * 100).toFixed(0)}% chance of ≥1 push
+                </p>
+              )}
             </div>
             <div>
               <p className="kicker">Avg Leg Win %</p>
@@ -299,9 +382,9 @@ export function CrossSportFlexBuilderCard({
               </p>
             </div>
             <div>
-              <p className="kicker">Quarter-Kelly Stake</p>
+              <p className="kicker">Exact Quarter-Kelly</p>
               <p className="mt-0.5 font-mono text-sm font-semibold text-foreground">
-                ${kellyStake.toFixed(2)}{" "}
+                {kellyStake > 0 ? `$${kellyStake.toFixed(2)}` : "$0.00 (Pass)"}{" "}
                 <span className="text-[11px] font-normal text-muted-foreground">
                   (bankroll ${currentBankroll.toFixed(0)})
                 </span>
@@ -323,6 +406,21 @@ export function CrossSportFlexBuilderCard({
                     setStakeText(e.target.value);
                   }}
                   className="h-8 w-20 font-mono text-xs"
+                />
+              </label>
+
+              <label
+                className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                title="Enter the exact top payout multiplier PrizePicks shows (e.g. 9 instead of 10 on adjusted slips)"
+              >
+                <span>Top (×)</span>
+                <Input
+                  type="number"
+                  min={1.5}
+                  step={0.5}
+                  value={multText}
+                  onChange={(e) => setMultText(e.target.value)}
+                  className="h-8 w-16 font-mono text-xs"
                 />
               </label>
 
@@ -350,26 +448,38 @@ export function CrossSportFlexBuilderCard({
               size="sm"
               disabled={!canSubmit}
               onClick={handleLogSlip}
-              className="bg-emerald-500 font-semibold text-black hover:bg-emerald-400"
+              className={cn(
+                "font-semibold",
+                negativeEvWarning
+                  ? "bg-warning text-black hover:bg-warning/90"
+                  : "bg-emerald-500 text-black hover:bg-emerald-400",
+              )}
             >
               <CheckCircle2 className="h-4 w-4" />
               {submitting
                 ? "Saving slip…"
-                : `Log PrizePicks ${selectedEdges.length}-Flex (${economics ? `${economics.topMultiplier}x` : "—"})`}
+                : `Log PrizePicks ${selectedEdges.length}-Flex (${effectiveTopMult}×)`}
             </Button>
           </div>
 
           {!twoTeamsOk && selectedEdges.length >= 2 && (
             <p className="mt-2 flex items-center gap-1.5 text-xs text-warning">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              PrizePicks requires players from at least 2 different teams.
+              PrizePicks requires players from at least 2 different teams (different games, or verified opposing teams).
             </p>
           )}
-          {overbetWarning && (
+          {negativeEvWarning && (
+            <p className="mt-2 flex items-center gap-1.5 text-xs text-danger">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              Push-aware EV is negative ({(economics.ev * 100).toFixed(1)}%) at {effectiveTopMult}× — consider swapping
+              whole-number push legs, upgrading to a 6-Flex, or passing.
+            </p>
+          )}
+          {overbetWarning && !negativeEvWarning && (
             <p className="mt-2 flex items-center gap-1.5 text-xs text-warning">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-              Stake is {stakePctOfBankroll.toFixed(0)}% of your ${currentBankroll.toFixed(2)} bankroll — Quarter-Kelly
-              suggests ${kellyStake.toFixed(2)} to survive normal 5-Flex variance.
+              Stake is {stakePctOfBankroll.toFixed(0)}% of your ${currentBankroll.toFixed(2)} bankroll — exact
+              Quarter-Kelly suggests ${kellyStake.toFixed(2)} to survive normal Flex variance.
             </p>
           )}
           {feedback && (
@@ -380,7 +490,7 @@ export function CrossSportFlexBuilderCard({
               )}
             >
               {feedback.text}{" "}
-              {feedback.kind === "ok" && (
+              {feedback.kind === "ok" && pathname !== "/parlays" && (
                 <Link href="/parlays" className="underline underline-offset-2">
                   Open Parlays →
                 </Link>

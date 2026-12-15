@@ -27,10 +27,12 @@ export function NflSlipsPanel({
   picks,
   date,
   defaultStake,
+  sportLabel = "NFL",
 }: {
   picks: SerializedPick[];
   date: string;
   defaultStake: number;
+  sportLabel?: string;
 }) {
   const pendingPicks = picks.filter((p) => p.status === "pending");
   // Offer every size the board can fill and let the economics rank them, rather
@@ -48,10 +50,10 @@ export function NflSlipsPanel({
           <Layers className="h-4 w-4 text-primary" /> Suggested slips
         </CardTitle>
         <CardDescription>
-          Built from the highest-confidence picks: never the same player twice, never opposite sides of one game,
-          and a passer stacked with his own receiver where one is available — correlated legs raise the odds the
-          whole slip lands while the multiplier stays the same. Enter your Underdog/PrizePicks lines on the picks
-          before you trust the numbers.
+          Built from the highest-confidence picks: never the same player twice, never opposite sides of one game
+          {sportLabel === "NFL" ? ", and a passer stacked with his own receiver where one is available" : ""} —
+          correlated legs raise the odds the whole slip lands while the multiplier stays the same. Enter your
+          Underdog/PrizePicks lines on the picks before you trust the numbers.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -90,7 +92,14 @@ export function NflSlipsPanel({
           </p>
         ) : (
           slips.map((slip) => (
-            <SlipCard key={slip.size} slip={slip} date={date} defaultStake={defaultStake} basis={basis} />
+            <SlipCard
+              key={slip.size}
+              slip={slip}
+              date={date}
+              defaultStake={defaultStake}
+              basis={basis}
+              sportLabel={sportLabel}
+            />
           ))
         )}
       </CardContent>
@@ -127,15 +136,20 @@ function SlipCard({
   date,
   defaultStake,
   basis,
+  sportLabel,
 }: {
   slip: SuggestedSlip;
   date: string;
   defaultStake: number;
   basis: SlipBasis;
+  sportLabel: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = React.useTransition();
   const [multiplier, setMultiplier] = React.useState(String(slip.multiplier));
+  React.useEffect(() => {
+    setMultiplier(String(slip.multiplier));
+  }, [slip.multiplier]);
   const [placedReal, setPlacedReal] = React.useState(false);
   // The quote this slip was confirmed for, if any. Any change to its legs,
   // lines, sides or total makes the current key differ, so it reverts to an estimate.
@@ -179,26 +193,30 @@ function SlipCard({
   function save() {
     setMsg(null);
     startTransition(async () => {
-      const r = await createParlay({
-        name: `NFL ${slip.size}-leg ${date}`,
-        stake: defaultStake,
-        payoutMultiplier: mult,
-        pickIds: ids,
-        date,
-        placedReal,
-        quoteStatus: quote,
-        entryIntent: intent,
-      });
-      // createParlay marks the legs as taken only for a real entry; a simulated
-      // slip leaves the "picks I took" scope alone.
-      setMsg(
-        r.ok
-          ? placedReal
-            ? `Saved as a real entry. ${ids.length} picks marked as yours.`
-            : "Saved (simulated). Picks not marked as taken."
-          : r.error ?? "Could not save.",
-      );
-      router.refresh();
+      try {
+        const r = await createParlay({
+          name: `${sportLabel} ${slip.size}-leg ${date}`,
+          stake: defaultStake,
+          payoutMultiplier: mult,
+          pickIds: ids,
+          date,
+          placedReal,
+          quoteStatus: quote,
+          entryIntent: intent,
+        });
+        // createParlay marks the legs as taken only for a real entry; a simulated
+        // slip leaves the "picks I took" scope alone.
+        setMsg(
+          r.ok
+            ? placedReal
+              ? `Saved as a real entry. ${ids.length} picks marked as yours.`
+              : "Saved (simulated). Picks not marked as taken."
+            : r.error ?? "Could not save.",
+        );
+        router.refresh();
+      } catch (e) {
+        setMsg(e instanceof Error ? e.message : "Could not save slip.");
+      }
     });
   }
 

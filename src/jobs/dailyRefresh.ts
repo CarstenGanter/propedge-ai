@@ -15,6 +15,8 @@ import { withCreditKind } from "@/lib/creditLedger";
 import { todaySlate } from "@/lib/utils/dates";
 import { ingestNflSlate } from "@/lib/nfl/ingest";
 import { todayNflSlate } from "@/lib/nfl/slate";
+import { ingestNbaSlate } from "@/lib/nba/ingest";
+import { todayNbaSlate } from "@/lib/nba/slate";
 import type { Sport, TeamSide } from "@/types";
 
 export interface DailyRefreshSummary {
@@ -57,12 +59,13 @@ export async function runDailyRefresh(opts?: {
   const sportsOut: DailyRefreshSummary["sports"] = [];
   const today = todaySlate();
   const dates = new Set<string>([today]);
-  let creditsRemaining: number | null = null;
+  // Seed from last known balance so the very first sport respects creditFloor.
+  let creditsRemaining: number | null = (await getOddsCredits())?.remaining ?? null;
   let nfl: DailyRefreshSummary["nfl"];
 
   for (const sport of enabled) {
-    if (creditsRemaining != null && creditsRemaining < creditFloor) {
-      sportsOut.push({ sport, imported: 0, events: 0, error: `Skipped — low credits (${creditsRemaining})` });
+    if (creditsRemaining != null && creditsRemaining <= creditFloor) {
+      sportsOut.push({ sport, imported: 0, events: 0, error: `Skipped — low credits (${creditsRemaining} ≤ floor ${creditFloor})` });
       continue;
     }
     if (sport === "NFL") {
@@ -87,6 +90,19 @@ export async function runDailyRefresh(opts?: {
       });
       continue; // picks for the NFL slate were generated inside ingestNflSlate
     }
+    if (sport === "NBA") {
+      // Route NBA through the credit-safe slate ingester (3 default markets, game cap, refetch guard).
+      const nbaDate = todayNbaSlate();
+      const s = await ingestNbaSlate(nbaDate);
+      if (s.creditsRemaining != null) creditsRemaining = s.creditsRemaining;
+      sportsOut.push({
+        sport,
+        imported: s.propsImported,
+        events: s.estimate?.gamesToFetch ?? 0,
+        error: s.skipped ? s.reason : s.error ?? s.reason,
+      });
+      continue;
+    }
     const r = await withCreditKind("daily", () => ingestOddsPropsForSport(sport, { maxEvents }));
     if (r.creditsRemaining != null) creditsRemaining = r.creditsRemaining;
     sportsOut.push({ sport, imported: r.imported, events: r.events, error: r.error });
@@ -104,8 +120,11 @@ export async function runDailyRefresh(opts?: {
   // Settle any still-pending picks from prior days (those games are now final).
   const settled = await settlePriorPending(today, settings);
 
-  // Team picks: generate today's board + settle prior pending games.
-  const teamGen = await generateTeamPicksForDate(today);
+  // Team picks: generate today's board only when credits remain above the floor.
+  const teamGen =
+    creditsRemaining != null && creditsRemaining <= creditFloor
+      ? { created: 0, creditsRemaining }
+      : await generateTeamPicksForDate(today);
   const teamsSettled = await settlePriorTeams(today);
 
   return {
@@ -124,7 +143,7 @@ export async function runDailyRefresh(opts?: {
 
 async function settlePriorTeams(today: string): Promise<number> {
   const picks = await prisma.teamPick.findMany({
-    where: { status: "pending", date: { lt: today } },
+    where: { status: "pending", isDemo: false, date: { lt: today } },
   });
   let settled = 0;
   for (const pick of picks) {
@@ -148,7 +167,7 @@ async function settlePriorPending(
   settings: Awaited<ReturnType<typeof getSettings>>,
 ): Promise<number> {
   const picks = await prisma.pick.findMany({
-    where: { status: "pending", date: { lt: today } },
+    where: { status: "pending", isDemo: false, date: { lt: today } },
     include: { playerProp: true },
   });
   let settled = 0;

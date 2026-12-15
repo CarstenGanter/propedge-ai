@@ -9,101 +9,178 @@ export interface CrossSportPrizePicksEdge extends PrizePicksEdge {
   playerTeamId: string | null;
 }
 
+export type FlexLegInput = number | { prob: number; pPush?: number };
+
 export interface FlexSlipEconomics {
   legs: number;
-  /** Top multiplier if every leg hits (10x for 5-Flex, 25x for 6-Flex, 5x for 4-Flex, 2.25x for 3-Flex). */
+  /** Top multiplier if every leg hits with no pushes (10x/9x for 5-Flex, 25x for 6-Flex, 6x for 4-Flex, 3x for 3-Flex). */
   topMultiplier: number;
-  /** Exact expected return multiplier E[payout / stake] under independent leg probabilities. */
+  /** Exact expected return multiplier E[payout / stake] under 3-state (win, push, loss) reversion. */
   expectedReturn: number;
   /** Expected profit per $1 staked: expectedReturn - 1. */
   ev: number;
-  /** Probability of any positive payout (3+/5 on 5-Flex, 4+/6 on 6-Flex, etc.). */
+  /** Probability of any positive payout (including 1x push refunds). */
   pAnyCash: number;
-  /** Probability of ending in net profit (payout > 1x stake: 4+/5 on 5-Flex, 5+/6 on 6-Flex). */
+  /** Probability of ending in net profit (payout > 1x stake). */
   pProfit: number;
-  /** Probability every leg hits. */
+  /** Probability every leg hits with zero pushes. */
   pFullHit: number;
-  /** Geometric mean leg win probability. */
+  /** Probability at least one leg pushes (triggering a tier reversion). */
+  pAnyPush: number;
+  /** Geometric mean conditional leg win probability P(win | no push). */
   avgLegProb: number;
-  /** Multi-outcome Quarter-Kelly bankroll fraction (0..0.08). */
+  /** Exact multi-outcome concave log-utility Quarter-Kelly bankroll fraction (0..0.08). */
   quarterKellyFraction: number;
 }
 
 /**
- * Exact multi-outcome PrizePicks Flex slip economics for arbitrary per-leg win
- * probabilities (pure, tested). Uses exact Poisson-binomial DP over the
- * PRIZEPICKS_FLEX_PAYOUTS tier table rather than assuming equal leg probabilities.
+ * Exact 1D bisection for multi-outcome concave log-utility Kelly fraction:
+ * maximizes g(f) = sum_k p_k * log(1 + f * r_k), where r_k = mult_k - 1.
  */
-export function prizePicksFlexSlipEV(probs: number[]): FlexSlipEconomics | null {
-  const n = probs.length;
-  const table = PRIZEPICKS_FLEX_PAYOUTS[n];
-  if (!table || n < 3) return null;
+function exactKellyFraction(outcomes: { prob: number; netReturn: number }[]): number {
+  const ev = outcomes.reduce((s, o) => s + o.prob * o.netReturn, 0);
+  if (ev <= 0) return 0;
+  // g'(f) = sum_k p_k * r_k / (1 + f * r_k); strictly decreasing on [0, 1).
+  const deriv = (f: number) => outcomes.reduce((s, o) => s + (o.prob * o.netReturn) / Math.max(1e-9, 1 + f * o.netReturn), 0);
+  let lo = 0;
+  let hi = 0.99;
+  if (deriv(hi) >= 0) return hi;
+  for (let iter = 0; iter < 50; iter++) {
+    const mid = 0.5 * (lo + hi);
+    if (deriv(mid) > 0) lo = mid;
+    else hi = mid;
+  }
+  return 0.5 * (lo + hi);
+}
 
-  const clamped = probs.map((p) => Math.max(1e-6, Math.min(1 - 1e-6, p)));
-  // dp[k] = probability of exactly k hits out of the processed legs.
-  let dp = [1];
-  for (const p of clamped) {
-    const next = new Array<number>(dp.length + 1).fill(0);
-    for (let k = 0; k < dp.length; k++) {
-      next[k] += dp[k] * (1 - p);
-      next[k + 1] += dp[k] * p;
+/**
+ * Exact 3-state (win, push, loss) PrizePicks Flex slip economics (pure, tested).
+ * Accounts for whole-number push tier reversion (e.g. 5-Flex -> 4-Flex -> 3-Flex
+ * -> 2-Power -> 1x refund), dynamic top multipliers (e.g. 9x instead of 10x),
+ * and computes exact multi-outcome Quarter-Kelly sizing via log-utility maximization.
+ */
+export function prizePicksFlexSlipEV(
+  legs: FlexLegInput[],
+  opts?: { topMultiplier?: number | null },
+): FlexSlipEconomics | null {
+  const n = legs.length;
+  const baseTable = PRIZEPICKS_FLEX_PAYOUTS[n];
+  if (!baseTable || n < 3) return null;
+
+  const parsed = legs.map((l) => {
+    const rawProb = typeof l === "number" ? l : l.prob;
+    const rawPush = typeof l === "number" ? 0 : (l.pPush ?? 0);
+    const prob = Math.max(1e-6, Math.min(1 - 1e-6, rawProb));
+    const pPush = Math.max(0, Math.min(0.6, Number.isFinite(rawPush) ? rawPush : 0));
+    return { prob, pPush };
+  });
+
+  const topMultiplier =
+    opts?.topMultiplier != null && Number.isFinite(opts.topMultiplier) && opts.topMultiplier > 1
+      ? opts.topMultiplier
+      : (baseTable[n] ?? 1);
+
+  // dp[active][hits] = probability of having `active` non-push legs with `hits` wins.
+  let dp: number[][] = [[1]];
+  for (const { prob, pPush } of parsed) {
+    const pWin = (1 - pPush) * prob;
+    const pLoss = (1 - pPush) * (1 - prob);
+    const nextSize = dp.length + 1;
+    const next = Array.from({ length: nextSize }, () => new Array<number>(nextSize).fill(0));
+    for (let active = 0; active < dp.length; active++) {
+      for (let hits = 0; hits <= active; hits++) {
+        const mass = dp[active][hits];
+        if (mass === 0) continue;
+        // Push: active unchanged, hits unchanged
+        next[active][hits] += mass * pPush;
+        // Loss: active + 1, hits unchanged
+        next[active + 1][hits] += mass * pLoss;
+        // Win: active + 1, hits + 1
+        next[active + 1][hits + 1] += mass * pWin;
+      }
     }
     dp = next;
   }
 
+  // Aggregate probabilities by exact payout multiplier so Kelly has exact discrete outcomes.
+  const byMult = new Map<number, number>();
   let expectedReturn = 0;
-  let expectedReturnSq = 0;
   let pAnyCash = 0;
   let pProfit = 0;
-  for (let k = 0; k <= n; k++) {
-    const mult = table[k] ?? 0;
-    const pk = dp[k];
-    expectedReturn += pk * mult;
-    expectedReturnSq += pk * mult * mult;
-    if (mult > 0) pAnyCash += pk;
-    if (mult > 1) pProfit += pk;
+
+  for (let active = 0; active <= n; active++) {
+    for (let hits = 0; hits <= active; hits++) {
+      const pk = dp[active][hits];
+      if (pk === 0) continue;
+      let mult: number;
+      if (active < 2) {
+        // PrizePicks refunds slips reduced below 2 active legs.
+        mult = 1;
+      } else if (active === n && hits === n) {
+        mult = topMultiplier;
+      } else {
+        mult = PRIZEPICKS_FLEX_PAYOUTS[active]?.[hits] ?? 0;
+      }
+      expectedReturn += pk * mult;
+      if (mult > 0) pAnyCash += pk;
+      if (mult > 1) pProfit += pk;
+      byMult.set(mult, (byMult.get(mult) ?? 0) + pk);
+    }
   }
 
   const ev = expectedReturn - 1;
-  const variance = Math.max(1e-6, expectedReturnSq - expectedReturn * expectedReturn);
-  // Multi-outcome Kelly approximation: f* ≈ EV / Var(R); quarter-Kelly capped at 8%.
-  const quarterKellyFraction = ev > 0 ? Math.min(0.08, Math.max(0, 0.25 * (ev / variance))) : 0;
+  const outcomes = [...byMult.entries()].map(([mult, prob]) => ({ prob, netReturn: mult - 1 }));
+  const fullKelly = exactKellyFraction(outcomes);
+  const quarterKellyFraction = ev > 0 ? Math.min(0.08, Math.max(0, 0.25 * fullKelly)) : 0;
+
   const avgLegProb = Math.pow(
-    clamped.reduce((acc, p) => acc * p, 1),
+    parsed.reduce((acc, l) => acc * l.prob, 1),
     1 / n,
   );
+  const pNoPush = parsed.reduce((acc, l) => acc * (1 - l.pPush), 1);
 
   return {
     legs: n,
-    topMultiplier: table[n] ?? 1,
+    topMultiplier,
     expectedReturn,
     ev,
     pAnyCash,
     pProfit,
-    pFullHit: dp[n],
+    pFullHit: dp[n][n],
+    pAnyPush: 1 - pNoPush,
     avgLegProb,
     quarterKellyFraction,
   };
 }
 
-/** Recommended dollar stake from Quarter-Kelly, rounded cleanly to $0.50 increments (min $1). */
+/** Recommended dollar stake from Quarter-Kelly, rounded to $0.50 increments. Returns 0 when EV <= 0. */
 export function recommendedFlexStake(bankroll: number, quarterKellyFraction: number, fallbackStake = 2): number {
+  if (quarterKellyFraction <= 0) return 0;
   if (!Number.isFinite(bankroll) || bankroll <= 0) return fallbackStake;
-  if (quarterKellyFraction <= 0) return Math.min(fallbackStake, Math.max(1, Math.floor(bankroll * 0.05)));
   const raw = bankroll * quarterKellyFraction;
   const rounded = Math.round(raw * 2) / 2;
   const maxSafe = Math.max(1, Math.floor(bankroll * 0.1 * 2) / 2);
   return Math.max(1, Math.min(maxSafe, rounded));
 }
 
-function teamIdentity(edge: CrossSportPrizePicksEdge): string {
-  if (edge.playerTeamId) return `${edge.sport}:${edge.playerTeamId}`;
-  return `${edge.sport}:${normalizeTeamName(edge.team)}`;
+function gameKey(edge: CrossSportPrizePicksEdge): string {
+  const pair = [normalizeTeamName(edge.team), normalizeTeamName(edge.opponent)].sort().join("~");
+  return `${edge.sport}:${edge.date}:${pair}`;
 }
 
-/** True when a set of legs spans at least 2 distinct teams/games (required by PrizePicks). */
+/**
+ * True when a set of legs is guaranteed to span at least 2 distinct teams (required by PrizePicks).
+ * Legs in different games are always from different teams. Within a single game,
+ * Odds API props store the home team in `team` for both sides, so we require verified
+ * `playerTeamId`s showing >= 2 distinct teams (matching slipBuilder.spansTwoTeams).
+ */
 export function hasTwoTeams(edges: CrossSportPrizePicksEdge[]): boolean {
-  return new Set(edges.map(teamIdentity)).size >= 2;
+  if (edges.length < 2) return false;
+  if (new Set(edges.map(gameKey)).size >= 2) return true;
+  if (edges.every((e) => e.playerTeamId != null)) {
+    return new Set(edges.map((e) => `${e.sport}:${e.playerTeamId}`)).size >= 2;
+  }
+  return false;
 }
 
 export interface BestFlexSlipSelection {
@@ -111,11 +188,11 @@ export interface BestFlexSlipSelection {
   candidates: CrossSportPrizePicksEdge[];
   /** Auto-selected best slip (up to targetLegs, respecting 1 prop/player and 2+ teams). */
   selected: CrossSportPrizePicksEdge[];
-  /** Exact economics for the selected slip (null if fewer than 3 legs). */
+  /** Exact push-aware economics for the selected slip (null if fewer than 3 legs). */
   economics: FlexSlipEconomics | null;
   /** Sport counts in the selected slip (e.g. { NFL: 3, NBA: 2 }). */
   sportCounts: Record<string, number>;
-  /** True when selected.length === targetLegs and spans 2+ teams. */
+  /** True when selected.length === targetLegs, spans 2+ teams, and push-aware EV > 0. */
   ready: boolean;
   /** How many more legs are needed to reach targetLegs. */
   shortBy: number;
@@ -123,12 +200,14 @@ export interface BestFlexSlipSelection {
 
 /**
  * Pool fresh PrizePicks edges across sports, keep the strongest prop per player,
- * and select the highest-EV slip up to `targetLegs` (default 5-Flex) that
- * satisfies PrizePicks' 2+ team requirement.
+ * and select the highest-EV slip up to `targetLegs` (default 5-Flex; automatically
+ * upgrades to 6-Flex when `targetLegs === 6` or caller requests 6) that satisfies
+ * PrizePicks' 2+ team requirement and clears push-aware EV > 0.
  */
 export function selectBestFlexSlip(
   edges: CrossSportPrizePicksEdge[],
   targetLegs = 5,
+  opts?: { topMultiplier?: number | null },
 ): BestFlexSlipSelection {
   const sorted = [...edges].sort(
     (a, b) =>
@@ -149,13 +228,17 @@ export function selectBestFlexSlip(
 
   let selected = candidates.slice(0, targetLegs);
 
-  // Enforce the 2+ teams rule: if all selected legs are from one team, swap the
-  // last leg with the strongest candidate from a different team if available.
+  // Enforce the 2+ teams rule: if all selected legs are in one game/team, swap the
+  // last leg with the strongest candidate from a different game or verified other team.
   if (selected.length >= 2 && !hasTwoTeams(selected)) {
-    const firstTeam = teamIdentity(selected[0]);
-    const otherTeamEdge = candidates.slice(selected.length).find((e) => teamIdentity(e) !== firstTeam);
-    if (otherTeamEdge) {
-      selected = [...selected.slice(0, -1), otherTeamEdge];
+    const firstGame = gameKey(selected[0]);
+    const firstTeamId = selected[0].playerTeamId;
+    const otherEdge = candidates.slice(selected.length).find((e) => {
+      if (gameKey(e) !== firstGame) return true;
+      return firstTeamId != null && e.playerTeamId != null && e.playerTeamId !== firstTeamId;
+    });
+    if (otherEdge) {
+      selected = [...selected.slice(0, -1), otherEdge];
     }
   }
 
@@ -164,14 +247,20 @@ export function selectBestFlexSlip(
     sportCounts[e.sport] = (sportCounts[e.sport] ?? 0) + 1;
   }
 
-  const economics = selected.length >= 3 ? prizePicksFlexSlipEV(selected.map((e) => e.prob)) : null;
+  const economics =
+    selected.length >= 3
+      ? prizePicksFlexSlipEV(
+          selected.map((e) => ({ prob: e.prob, pPush: e.pPush })),
+          opts,
+        )
+      : null;
 
   return {
     candidates,
     selected,
     economics,
     sportCounts,
-    ready: selected.length >= targetLegs && hasTwoTeams(selected),
+    ready: selected.length >= targetLegs && hasTwoTeams(selected) && economics != null && economics.ev > 0,
     shortBy: Math.max(0, targetLegs - selected.length),
   };
 }

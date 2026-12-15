@@ -1,7 +1,8 @@
 import "server-only";
 import { prisma } from "@/lib/db/client";
 import { scanPrizePicksEdges } from "@/lib/prizePicksScanner";
-import { addDaysToSlate, todaySlate } from "@/lib/utils/dates";
+import { addDaysToSlate } from "@/lib/utils/dates";
+import { todayNbaSlate } from "@/lib/nba/slate";
 import {
   selectBestFlexSlip,
   type BestFlexSlipSelection,
@@ -20,7 +21,7 @@ export interface TodayFlexPool {
  * for today (and tomorrow's early-posted slate) without spending any Odds API credits.
  */
 export async function getTodayCrossSportFlexPool(now = new Date()): Promise<TodayFlexPool> {
-  const today = todaySlate();
+  const today = todayNbaSlate(now);
   const tomorrow = addDaysToSlate(today, 1);
 
   const props = await prisma.playerProp.findMany({
@@ -73,7 +74,7 @@ export async function getTodayCrossSportFlexPool(now = new Date()): Promise<Toda
 
   return {
     today,
-    selection: selectBestFlexSlip(crossSportEdges, 5),
+    selection: selectBestFlexSlip(crossSportEdges, crossSportEdges.length >= 6 ? 6 : 5),
     scannedPropsBySport,
     totalScannedProps: upcoming.length,
   };

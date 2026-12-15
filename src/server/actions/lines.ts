@@ -18,9 +18,13 @@ import { SPORTS } from "@/types";
 export async function captureClosingLinesAction(
   includeProps: boolean,
 ): Promise<{ ok: boolean; message: string }> {
-  const r = await captureClosingLines({ includeProps, sports: SPORTS.filter((s) => s !== "NFL") });
+  const r = await captureClosingLines({
+    includeProps,
+    onlyUncaptured: true,
+    sports: SPORTS.filter((s) => s !== "NFL"),
+  });
   const nfl = includeProps ? await runAutoCapture("manual") : null;
-  for (const p of ["/analytics", "/results", "/"]) revalidatePath(p);
+  for (const p of ["/analytics", "/results", "/nfl", "/nba", "/"]) revalidatePath(p);
   if (!r.ok) return { ok: false, message: r.error ?? "Capture failed." };
   const props = includeProps ? `, ${r.propPicksUpdated} non-NFL prop pick(s)` : "";
   return {

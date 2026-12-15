@@ -22,15 +22,29 @@ type OddsImportResult = Awaited<ReturnType<typeof fetchPropsFromOddsApi>>;
 export function OddsFetch({ configured }: { configured: boolean }) {
   const router = useRouter();
   const [sport, setSport] = React.useState<Sport>("NFL");
+  const [confirming, setConfirming] = React.useState(false);
   const [pending, startTransition] = React.useTransition();
   const [result, setResult] = React.useState<OddsImportResult | null>(null);
 
   function run() {
     setResult(null);
+    setConfirming(false);
     startTransition(async () => {
-      const res = await fetchPropsFromOddsApi(sport);
-      setResult(res);
-      if (res.ok) router.refresh();
+      try {
+        const res = await fetchPropsFromOddsApi(sport);
+        setResult(res);
+        if (res.ok) router.refresh();
+      } catch (e) {
+        setResult({
+          ok: false,
+          sport,
+          imported: 0,
+          events: 0,
+          creditsRemaining: null,
+          dates: [],
+          error: e instanceof Error ? e.message : "Fetch failed.",
+        });
+      }
     });
   }
 
@@ -59,7 +73,13 @@ export function OddsFetch({ configured }: { configured: boolean }) {
         ) : (
           <div className="flex flex-wrap items-end gap-2">
             <div className="w-40">
-              <Select value={sport} onValueChange={(v) => setSport(v as Sport)}>
+              <Select
+                value={sport}
+                onValueChange={(v) => {
+                  setSport(v as Sport);
+                  setConfirming(false);
+                }}
+              >
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {VISIBLE_SPORTS.map((s) => (
@@ -68,10 +88,22 @@ export function OddsFetch({ configured }: { configured: boolean }) {
                 </SelectContent>
               </Select>
             </div>
-            <Button onClick={run} disabled={pending}>
-              <CloudDownload className="h-4 w-4" />
-              {pending ? "Fetching…" : `Fetch ${sport} props`}
-            </Button>
+            {confirming ? (
+              <div className="flex items-center gap-2">
+                <Button onClick={run} disabled={pending} variant="default">
+                  <CloudDownload className="h-4 w-4" />
+                  {pending ? "Fetching…" : `Confirm ${sport} fetch`}
+                </Button>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirming(false)} disabled={pending}>
+                  Cancel
+                </Button>
+              </div>
+            ) : (
+              <Button onClick={() => setConfirming(true)} disabled={pending}>
+                <CloudDownload className="h-4 w-4" />
+                {pending ? "Fetching…" : `Fetch ${sport} props`}
+              </Button>
+            )}
           </div>
         )}
 

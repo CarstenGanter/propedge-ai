@@ -13,6 +13,8 @@ export interface PrizePicksEdge {
   prizePicksLine: number;
   booksLine: number;
   prob: number;
+  /** Probability of landing exactly on a whole-number count line (push/revert). */
+  pPush: number;
   value: number;
   flexValue: number;
   source: LineReadSource;
@@ -76,6 +78,7 @@ export function scanPrizePicksEdges(
       prizePicksLine: ppLine,
       booksLine: consensus.referenceLine,
       prob: best.read.probAtVenue,
+      pPush: best.read.pPush,
       value,
       flexValue,
       source: best.read.source,

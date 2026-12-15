@@ -144,13 +144,22 @@ export async function deleteParlayAction(id: string): Promise<{ ok: boolean }> {
  * The reduced payout is never computed — it is typed from Underdog.
  */
 export async function confirmReducedPayout(id: string, payout: number): Promise<{ ok: boolean; error?: string }> {
-  if (!Number.isFinite(payout) || payout < 0) return { ok: false, error: "Enter the total Underdog returned (0 or more)." };
+  if (!Number.isFinite(payout) || payout < 0) return { ok: false, error: "Enter the total payout returned (0 or more)." };
   const p = await prisma.parlay.findUnique({ where: { id } });
   if (!p) return { ok: false, error: "Slip not found." };
-  if (p.status !== "provisional_reduced") return { ok: false, error: "Only a reduced slip waiting for its payout can be confirmed." };
+  const isPrizePicksFlex = p.multiplierProvenance === "prizepicks_flex";
+  if (p.status !== "provisional_reduced" && !isPrizePicksFlex) {
+    return { ok: false, error: "Only a reduced slip waiting for its payout (or a PrizePicks Flex slip) can be confirmed." };
+  }
   const audit = [
     ...(p.auditJson ? (JSON.parse(p.auditJson) as unknown[]) : []),
-    { at: new Date().toISOString(), field: "confirmedPayout", from: p.confirmedPayout, to: payout, source: "operator, from Underdog" },
+    {
+      at: new Date().toISOString(),
+      field: "confirmedPayout",
+      from: p.confirmedPayout,
+      to: payout,
+      source: isPrizePicksFlex ? "operator, from PrizePicks receipt" : "operator, from Underdog",
+    },
   ];
   await prisma.parlay.update({ where: { id }, data: { confirmedPayout: payout, auditJson: JSON.stringify(audit) } });
   await recalcParlay(id);
@@ -167,13 +176,14 @@ export async function createPrizePicksFlexSlip(input: {
   legs: { propId: string; line: number; direction: Direction }[];
   stake: number;
   placedReal: boolean;
+  payoutMultiplier?: number;
   name?: string;
   date?: string;
 }): Promise<{ ok: boolean; id?: string; error?: string }> {
   const n = input.legs.length;
   const table = PRIZEPICKS_FLEX_PAYOUTS[n];
   if (!table || n < 3 || n > 6) {
-    return { ok: false, error: "PrizePicks Flex Play supports 3 to 6 legs (5-Flex is optimal)." };
+    return { ok: false, error: "PrizePicks Flex Play supports 3 to 6 legs (5-Flex or 6-Flex is optimal)." };
   }
   if (!Number.isFinite(input.stake) || input.stake <= 0) {
     return { ok: false, error: "Stake must be greater than $0." };
@@ -188,11 +198,15 @@ export async function createPrizePicksFlexSlip(input: {
     pickIds.push(added.pickId);
   }
 
+  const topMult =
+    input.payoutMultiplier != null && Number.isFinite(input.payoutMultiplier) && input.payoutMultiplier > 1
+      ? input.payoutMultiplier
+      : (table[n] ?? 10);
   const date = input.date ?? todaySlate();
   return createParlay({
     name: input.name?.trim() || `PrizePicks ${n}-Flex (${date})`,
     stake: input.stake,
-    payoutMultiplier: table[n] ?? 10,
+    payoutMultiplier: topMult,
     pickIds,
     placedReal: input.placedReal,
     date,

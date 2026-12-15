@@ -156,7 +156,8 @@ export function detectNbaLineupShocks(input: {
         (flip.toStatus === "out" || flip.toStatus === "doubtful") &&
         flip.fromStatus != null &&
         flip.fromStatus !== "out" &&
-        flip.fromStatus !== "doubtful";
+        flip.fromStatus !== "doubtful" &&
+        flip.fromStatus !== "cleared";
 
       // A "hot" flip is either a confirmed status downgrade to Out/Doubtful within HOT_FLIP_AGE_MINUTES,
       // OR a Star/Starter newly appearing as Out within 90 min while tipoff is under 4 hours away.

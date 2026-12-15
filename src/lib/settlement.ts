@@ -107,14 +107,14 @@ export type SlipPayoutMode = "standard" | "prizepicks_flex";
  *  - 6-Flex: 6/6 = 25x, 5/6 = 2x, 4/6 = 0.4x
  *  - 5-Flex: 5/5 = 10x, 4/5 = 2x, 3/5 = 0.4x
  *  - 4-Flex: 4/4 = 6x, 3/4 = 1.5x
- *  - 3-Flex: 3/3 = 3x, 2/3 = 1.25x
+ *  - 3-Flex: 3/3 = 3x, 2/3 = 1x (57.74% per-leg break-even)
  *  - 2 active (reverted from 3-Flex): 2/2 = 3x (Power Play)
  */
 export const PRIZEPICKS_FLEX_PAYOUTS: Record<number, Record<number, number>> = {
   6: { 6: 25, 5: 2, 4: 0.4 },
   5: { 5: 10, 4: 2, 3: 0.4 },
   4: { 4: 6, 3: 1.5 },
-  3: { 3: 3, 2: 1.25 },
+  3: { 3: 3, 2: 1 },
   2: { 2: 3 },
 };
 
@@ -132,7 +132,7 @@ export function prizePicksFlexMaxMultiplier(legs: number): number {
 export function settlePrizePicksFlex(
   stake: number,
   legs: ParlayLegResult[],
-  opts: { confirmedPayout?: number | null } = {},
+  opts: { confirmedPayout?: number | null; topMultiplier?: number | null } = {},
 ): EntrySettlement {
   const rows = legs.map((l) => (typeof l === "string" ? { status: l, team: null } : { status: l.status, team: l.team ?? null }));
   if (rows.length === 0 || rows.some((r) => r.status === "pending")) {
@@ -140,6 +140,7 @@ export function settlePrizePicksFlex(
   }
   const refund = (rule: SettlementRule): EntrySettlement => ({ status: "void", payout: round2(stake), profitLoss: 0, rule });
   const active = rows.filter((r) => r.status !== "push" && r.status !== "void");
+  const removed = rows.length - active.length;
   if (active.length < 2) return refund("refund_under_two_legs");
   if (active.every((r) => r.team != null) && new Set(active.map((r) => r.team)).size < 2) {
     return refund("refund_single_team");
@@ -148,7 +149,7 @@ export function settlePrizePicksFlex(
     const payout = round2(opts.confirmedPayout);
     const profitLoss = round2(payout - stake);
     return {
-      status: payout >= stake ? "won" : "lost",
+      status: profitLoss > 0 ? "won" : profitLoss === 0 ? "void" : "lost",
       payout,
       profitLoss,
       rule: "reduced_confirmed",
@@ -159,11 +160,22 @@ export function settlePrizePicksFlex(
   if (!table) {
     return { status: "provisional_reduced", payout: null, profitLoss: null, rule: "reduced_needs_payout" };
   }
-  const mult = table[hits] ?? 0;
+  // Honor dynamic PrizePicks top multipliers (e.g. 9x instead of 10x) when no legs were reverted and all hit.
+  const mult =
+    removed === 0 &&
+    hits === active.length &&
+    opts.topMultiplier != null &&
+    Number.isFinite(opts.topMultiplier) &&
+    opts.topMultiplier > 1
+      ? opts.topMultiplier
+      : (table[hits] ?? 0);
   const payout = round2(stake * mult);
   const profitLoss = round2(payout - stake);
-  if (mult >= 1) {
+  if (profitLoss > 0) {
     return { status: "won", payout, profitLoss, rule: "prizepicks_flex_win" };
+  }
+  if (profitLoss === 0 && mult > 0) {
+    return { status: "void", payout, profitLoss: 0, rule: "prizepicks_flex_win" };
   }
   if (mult > 0) {
     return { status: "lost", payout, profitLoss, rule: "prizepicks_flex_partial" };
@@ -208,7 +220,7 @@ export function settleParlay(
   opts: { confirmedPayout?: number | null; payoutMode?: SlipPayoutMode } = {},
 ): EntrySettlement {
   if (opts.payoutMode === "prizepicks_flex") {
-    return settlePrizePicksFlex(stake, legs, { confirmedPayout: opts.confirmedPayout });
+    return settlePrizePicksFlex(stake, legs, { confirmedPayout: opts.confirmedPayout, topMultiplier: multiplier });
   }
   const rows = legs.map((l) => (typeof l === "string" ? { status: l, team: null } : { status: l.status, team: l.team ?? null }));
   if (rows.length === 0 || rows.some((r) => r.status === "pending")) {

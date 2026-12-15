@@ -2,7 +2,8 @@ import "server-only";
 import { prisma } from "@/lib/db/client";
 import { fetchPlayerProps } from "@/lib/providers/live/theOddsApi";
 import { hasKey } from "@/lib/providers/config";
-import { recordOddsCredits } from "@/lib/providerCache";
+import { getOddsCredits, recordOddsCredits } from "@/lib/providerCache";
+import { getSettings } from "@/lib/settings";
 import { toSlateDate } from "@/lib/utils/dates";
 import type { Sport } from "@/types";
 import { planIngest, propKey, refreshableFields } from "@/lib/ingestMerge";
@@ -59,6 +60,18 @@ export async function ingestOddsPropsForSport(
   const options: IngestOptions = typeof opts === "number" ? { maxEvents: opts } : opts;
   if (!hasKey("ODDS_API_KEY")) {
     return { ok: false, sport, imported: 0, events: 0, creditsRemaining: null, dates: [], error: "No ODDS_API_KEY set in .env" };
+  }
+  const [credits, settings] = await Promise.all([getOddsCredits(), getSettings()]);
+  if (credits != null && credits.remaining <= settings.oddsCreditFloor) {
+    return {
+      ok: false,
+      sport,
+      imported: 0,
+      events: 0,
+      creditsRemaining: credits.remaining,
+      dates: [],
+      error: `Blocked — Odds API credits (${credits.remaining}) are at or below your ${settings.oddsCreditFloor}-credit floor.`,
+    };
   }
   const toSlate = options.toSlate ?? ((iso: string) => toSlateDate(new Date(iso)));
 

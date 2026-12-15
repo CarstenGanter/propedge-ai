@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PRIZEPICKS_FIVE_FLEX_BAR } from "@/lib/analysis/pickemMath";
+import { PRIZEPICKS_FLEX_PAYOUTS, settlePrizePicksFlex } from "@/lib/settlement";
 import { buildConsensus, type RawQuote } from "@/lib/analysis/marketConsensus";
 import type { MarketSnapshot } from "@/lib/marketSnapshot";
 import {
@@ -24,6 +25,7 @@ function edge(overrides: Partial<CrossSportPrizePicksEdge> & { propId: string; p
     prizePicksLine: 5,
     booksLine: 5.5,
     prob: 0.57,
+    pPush: 0,
     value: 0.57 / 0.549,
     flexValue: 0.57 / PRIZEPICKS_FIVE_FLEX_BAR,
     source: "CURVE",
@@ -59,6 +61,35 @@ describe("prizePicksFlexSlipEV", () => {
   it("returns null for unsupported leg counts (< 3)", () => {
     expect(prizePicksFlexSlipEV([0.58, 0.58])).toBeNull();
   });
+
+  it("accounts for whole-number push reversion, dynamic 9x multipliers, 6-Flex advantage, and zero stake on EV <= 0", () => {
+    const noPush = prizePicksFlexSlipEV(Array(5).fill({ prob: 0.555, pPush: 0 }))!;
+    const withPush = prizePicksFlexSlipEV(Array(5).fill({ prob: 0.555, pPush: 0.2 }))!;
+    const trimmed9x = prizePicksFlexSlipEV(Array(5).fill({ prob: 0.555, pPush: 0.2 }), { topMultiplier: 9 })!;
+    const sixFlexPush = prizePicksFlexSlipEV(Array(6).fill({ prob: 0.555, pPush: 0.2 }))!;
+
+    // Push reversion materially drags 5-Flex EV; 9x drags it further; 6-Flex resists 1-push reversion much better.
+    expect(withPush.ev).toBeLessThan(noPush.ev - 0.04);
+    expect(trimmed9x.ev).toBeLessThan(withPush.ev);
+    expect(sixFlexPush.ev).toBeGreaterThan(withPush.ev + 0.02);
+
+    // Negative EV must return $0 stake (never recommend betting on EV <= 0).
+    const neg = prizePicksFlexSlipEV(Array(5).fill({ prob: 0.52, pPush: 0.15 }))!;
+    expect(neg.ev).toBeLessThan(0);
+    expect(neg.quarterKellyFraction).toBe(0);
+    expect(recommendedFlexStake(25, neg.quarterKellyFraction, 3)).toBe(0);
+  });
+});
+
+describe("settlePrizePicksFlex — 3-Flex official payouts, dynamic 9x, and 1x break-even status", () => {
+  it("uses official 3-Flex 3x / 1x payouts, settles 1x refund as void (0 profit), and honors 9x top multiplier", () => {
+    expect(PRIZEPICKS_FLEX_PAYOUTS[3]).toEqual({ 3: 3, 2: 1 });
+    const breakEven = settlePrizePicksFlex(10, ["hit", "hit", "miss"]);
+    expect(breakEven).toMatchObject({ status: "void", payout: 10, profitLoss: 0 });
+
+    const nineX = settlePrizePicksFlex(10, ["hit", "hit", "hit", "hit", "hit"], { topMultiplier: 9 });
+    expect(nineX).toMatchObject({ status: "won", payout: 90, profitLoss: 80 });
+  });
 });
 
 describe("selectBestFlexSlip", () => {
@@ -82,14 +113,26 @@ describe("selectBestFlexSlip", () => {
     expect(sel.economics?.ev).toBeGreaterThan(0);
   });
 
-  it("swaps the last leg when all top-5 candidates belong to a single team", () => {
+  it("swaps the last leg when all top-5 candidates belong to a single team/game, and rejects mixed playerTeamId vs null in one game", () => {
+    const sameGameMixed = [
+      edge({ propId: "a", playerName: "Laker 1", team: "Lakers", opponent: "Celtics", playerTeamId: "13" }),
+      edge({ propId: "b", playerName: "Laker 2", team: "Lakers", opponent: "Celtics", playerTeamId: null }),
+    ];
+    expect(hasTwoTeams(sameGameMixed)).toBe(false);
+
+    const sameGameVerifiedOpponents = [
+      edge({ propId: "a", playerName: "Laker 1", team: "Lakers", opponent: "Celtics", playerTeamId: "13" }),
+      edge({ propId: "b", playerName: "Celtic 1", team: "Lakers", opponent: "Celtics", playerTeamId: "2" }),
+    ];
+    expect(hasTwoTeams(sameGameVerifiedOpponents)).toBe(true);
+
     const pool: CrossSportPrizePicksEdge[] = [
-      edge({ propId: "1", playerName: "P1", team: "Lakers", flexValue: 1.09 }),
-      edge({ propId: "2", playerName: "P2", team: "Lakers", flexValue: 1.08 }),
-      edge({ propId: "3", playerName: "P3", team: "Lakers", flexValue: 1.07 }),
-      edge({ propId: "4", playerName: "P4", team: "Lakers", flexValue: 1.06 }),
-      edge({ propId: "5", playerName: "P5", team: "Lakers", flexValue: 1.05 }),
-      edge({ propId: "6", playerName: "P6", team: "Celtics", flexValue: 1.03 }),
+      edge({ propId: "1", playerName: "P1", team: "Lakers", opponent: "Heat", flexValue: 1.09 }),
+      edge({ propId: "2", playerName: "P2", team: "Lakers", opponent: "Heat", flexValue: 1.08 }),
+      edge({ propId: "3", playerName: "P3", team: "Lakers", opponent: "Heat", flexValue: 1.07 }),
+      edge({ propId: "4", playerName: "P4", team: "Lakers", opponent: "Heat", flexValue: 1.06 }),
+      edge({ propId: "5", playerName: "P5", team: "Lakers", opponent: "Heat", flexValue: 1.05 }),
+      edge({ propId: "6", playerName: "P6", team: "Celtics", opponent: "Knicks", flexValue: 1.03 }),
     ];
     const sel = selectBestFlexSlip(pool, 5);
     expect(sel.ready).toBe(true);

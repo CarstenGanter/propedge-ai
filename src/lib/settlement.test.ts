@@ -3,6 +3,7 @@ import {
   pickLineLabel,
   moneylinePayout,
   playedLine,
+  prizePicksFlexMaxMultiplier,
   settleParlay,
   settlementWrites,
   settleProp,
@@ -174,8 +175,8 @@ describe("pickLineLabel", () => {
 });
 
 describe("settleParlay in prizepicks_flex mode", () => {
-  const flex = (stake: number, legs: ("hit" | "miss" | "push" | "void" | "pending")[]) =>
-    settleParlay(stake, 10, legs, { payoutMode: "prizepicks_flex" });
+  const flex = (stake: number, legs: ("hit" | "miss" | "push" | "void" | "pending")[], mult?: number) =>
+    settleParlay(stake, mult ?? prizePicksFlexMaxMultiplier(legs.length), legs, { payoutMode: "prizepicks_flex" });
 
   it("pays official 5-Pick Flex tiers: 5/5 = 10x, 4/5 = 2x, 3/5 = 0.4x partial, 2/5 = 0x", () => {
     expect(flex(5, ["hit", "hit", "hit", "hit", "hit"])).toEqual({

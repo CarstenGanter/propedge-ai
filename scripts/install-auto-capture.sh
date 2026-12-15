@@ -12,11 +12,11 @@ set -e
 LABEL="com.propedge.autocapture"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 REPO="${0:A:h:h}"
-# launchd weekdays: 0 = Sunday … 6 = Saturday. Sun/Mon/Thu are game days, for
-# closing lines; Tue and Fri are the mornings after the Monday and Thursday
-# games, so their picks settle even if the app is closed. Runs with nothing due
-# cost nothing — a local database read.
-DAYS=(0 1 2 4 5)
+# launchd weekdays: 0 = Sunday … 6 = Saturday. Runs every day so NBA injury
+# watch (incl. Wed/Sat heavy slates), NBA auto-settlement, and NFL closing
+# capture/inactives all work even when the app is closed. Runs with nothing due
+# cost 0 Odds API credits (local DB + free ESPN reads only).
+DAYS=(0 1 2 3 4 5 6)
 
 case "$REPO" in
   "$HOME/Documents"*|"$HOME/Desktop"*|"$HOME/Downloads"*)

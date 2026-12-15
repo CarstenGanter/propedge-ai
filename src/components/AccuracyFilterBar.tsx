@@ -26,7 +26,8 @@ export function AccuracyFilterBar({
     const s = next.scope ?? scope;
     const sp = next.sport ?? sport;
     if (s !== "all") p.set("scope", s);
-    if (sp !== "All") p.set("sport", sp);
+    // Always include sport in the URL so clicking "All" doesn't fall back to the default sport (NFL).
+    p.set("sport", sp);
     const q = p.toString();
     return q ? `/analytics?${q}` : "/analytics";
   };

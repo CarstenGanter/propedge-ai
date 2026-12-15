@@ -1,20 +1,21 @@
 import "server-only";
 import { prisma } from "@/lib/db/client";
-import { releaseLock, tryAcquireLock } from "@/lib/providerCache";
+import { cacheGet, cacheSet, releaseLock, tryAcquireLock } from "@/lib/providerCache";
 import { fetchLeagueInjuries } from "@/lib/providers/live/espnInjuries";
-import { todaySlate } from "@/lib/utils/dates";
 import { teamsMatch } from "@/lib/utils/teamName";
 import { getNbaSlate } from "./schedule";
+import { todayNbaSlate } from "./slate";
 
 const LOCK_KEY = "lock:nba:injury-watch";
 const LOCK_TTL_MS = 5 * 60_000;
+const absentKey = (eventId: string) => `nba:injury:absent:${eventId}`;
 
 /**
  * Free (0 Odds API credits) NBA injury-status watcher.
- * Polls ESPN's public NBA injury report for tonight's upcoming games and logs
- * every status change (e.g., questionable -> out, active -> out) into
- * `InjuryStatusChange` with the exact timestamp first observed, so the NBA
- * Star-Out Lineup Shock Alert can highlight fresh late scratches.
+ * Polls ESPN's public NBA injury report for tonight's upcoming games (Eastern
+ * slate date) and logs status transitions into `InjuryStatusChange`. Uses a
+ * 2-poll absence confirmation before marking a player "cleared" so transient
+ * ESPN feed hiccups never cause false `cleared -> out` HOT alerts.
  */
 export async function runNbaInjuryWatch(
   source: "launchd" | "app" | "manual",
@@ -28,7 +29,7 @@ export async function runNbaInjuryWatch(
   }
 
   try {
-    const today = todaySlate();
+    const today = todayNbaSlate(now);
     const games = (await getNbaSlate(today)).filter(
       (g) => !g.completed && Date.parse(g.tipoffISO) > now.getTime() - 5 * 60_000,
     );
@@ -54,6 +55,9 @@ export async function runNbaInjuryWatch(
       });
       const previous = new Map<string, string>();
       for (const r of existing) previous.set(`${r.team}|${r.playerName}`, r.toStatus);
+
+      const absentLastCheck = new Set((await cacheGet<string[]>(absentKey(game.eventId)))?.value ?? []);
+      const missingThisCheck: string[] = [];
 
       const newRows: {
         detectedAt: Date;
@@ -86,15 +90,18 @@ export async function runNbaInjuryWatch(
         });
         if (inj.status === "out" || inj.status === "doubtful") {
           toOut++;
-          if (prev != null && prev !== "out" && prev !== "doubtful") {
+          if (prev != null && prev !== "out" && prev !== "doubtful" && prev !== "cleared") {
             hotNames.push(`${inj.playerName} (${prev} -> ${inj.status})`);
           }
         }
       }
 
-      // If a previously listed player dropped off the injury report completely, mark cleared.
+      // 2-poll strike before logging "cleared": a single missing poll is remembered
+      // in cache; only a second consecutive absence marks the player cleared.
       for (const [key, prevStatus] of previous.entries()) {
         if (prevStatus === "cleared" || seenNow.has(key)) continue;
+        missingThisCheck.push(key);
+        if (!absentLastCheck.has(key)) continue;
         const [team, playerName] = key.split("|");
         newRows.push({
           detectedAt: now,
@@ -105,9 +112,11 @@ export async function runNbaInjuryWatch(
           position: null,
           fromStatus: prevStatus,
           toStatus: "cleared",
-          rawStatus: "Cleared from ESPN injury report",
+          rawStatus: "Cleared from ESPN injury report (2 consecutive checks)",
         });
       }
+
+      await cacheSet(absentKey(game.eventId), missingThisCheck);
 
       if (newRows.length > 0) {
         await prisma.injuryStatusChange.createMany({ data: newRows });

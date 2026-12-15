@@ -136,4 +136,28 @@ describe("detectNbaLineupShocks", () => {
 
     expect(alerts.map((a) => `${a.eventId}:${a.urgency}`)).toEqual(["g-hot:hot", "g-gtd:gtd_watch"]);
   });
+
+  it("does not trigger a fake HOT alert on a cleared -> out feed flap for a rotation player", () => {
+    const alerts = detectNbaLineupShocks({
+      date: "2026-12-15",
+      games: [game({ eventId: "g1" })],
+      injuries: [
+        { playerName: "Bench Guard", status: "out", detail: "Out", teamName: "Golden State Warriors", position: "SG" },
+      ],
+      flips: [
+        {
+          eventId: "g1",
+          team: "Golden State Warriors",
+          playerName: "Bench Guard",
+          fromStatus: "cleared",
+          toStatus: "out",
+          detectedAtISO: "2026-12-15T23:05:00Z",
+        },
+      ],
+      baselines,
+      lastFetchedByEvent: new Map(),
+      now: NOW,
+    });
+    expect(alerts).toEqual([]);
+  });
 });

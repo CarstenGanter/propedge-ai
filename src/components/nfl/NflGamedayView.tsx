@@ -184,7 +184,7 @@ export function NflGamedayView({ data }: { data: NflGamedayData }) {
               the market finished. That is the fastest read on whether these picks were good, and it
               does not wait for results.
             </p>
-            <CaptureClosingLinesButton />
+            <CaptureClosingLinesButton defaultIncludeProps />
           </div>
         )}
 

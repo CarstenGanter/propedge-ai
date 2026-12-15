@@ -83,16 +83,6 @@ export default async function ParlaysPage({
         </div>
       </section>
 
-      <CrossSportFlexBuilderCard
-        today={flexPool.today}
-        candidates={flexPool.selection.candidates}
-        initialSelectedIds={flexPool.selection.selected.map((e) => e.propId)}
-        totalScannedProps={flexPool.totalScannedProps}
-        scannedPropsBySport={flexPool.scannedPropsBySport}
-        currentBankroll={bankrollSummary.currentBankroll}
-        defaultStake={settings.defaultStake}
-      />
-
       <section className="space-y-4">
         <SectionHeading
           title="Team parlays (game winners)"

@@ -223,7 +223,9 @@ export async function ingestNbaSlate(date: string, opts?: NbaFetchOptions): Prom
     await releaseLock(NBA_SLATE_LOCK_KEY);
   }
 
-  // Re-rank NBA ONLY so any Sunday NFL picks on the same date stay untouched.
-  summary.picks = await generatePicksForDate(date, { sport: "NBA" });
+  // Re-rank NBA ONLY when we actually imported fresh props (never on a blocked/skipped fetch).
+  if (summary.estimate?.allowed && summary.propsImported > 0) {
+    summary.picks = await generatePicksForDate(date, { sport: "NBA" });
+  }
   return summary;
 }

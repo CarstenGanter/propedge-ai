@@ -27,7 +27,8 @@ export interface PlayerInjuryEntry {
 }
 
 interface EspnInjuryItem {
-  status?: { name?: string };
+  /** ESPN returns `status` as a plain string ("Out", "Day-To-Day") on `/injuries` and occasionally `{ name }`. */
+  status?: string | { name?: string };
   type?: { description?: string; abbreviation?: string };
   details?: { type?: string; detail?: string };
   athlete?: { displayName?: string; firstName?: string; lastName?: string; position?: { abbreviation?: string; displayName?: string } };
@@ -82,9 +83,13 @@ export function mapInjuryStatus(raw: {
   return "questionable";
 }
 
+function rawStatusName(it: EspnInjuryItem): string | undefined {
+  return typeof it.status === "string" ? it.status : it.status?.name;
+}
+
 function statusOf(it: EspnInjuryItem): InjuryStatus {
   return mapInjuryStatus({
-    statusName: it.status?.name,
+    statusName: rawStatusName(it),
     typeDescription: it.type?.description,
     typeAbbreviation: it.type?.abbreviation,
   });
@@ -104,7 +109,7 @@ function playerName(it: EspnInjuryItem): string {
 
 function noteSummary(it: EspnInjuryItem): string {
   const pos = it.athlete?.position?.abbreviation ?? it.athlete?.position?.displayName;
-  const label = it.type?.description ?? it.status?.name ?? "out";
+  const label = rawStatusName(it) ?? it.type?.description ?? "out";
   return `${playerName(it)}${pos ? ` (${pos})` : ""} — ${label}`;
 }
 
@@ -118,9 +123,12 @@ async function fetchRawInjuries(espnSport: string, espnLeague: string, forceRefr
   if (!forceRefresh && cached && Date.now() - cached.at < TTL) return cached.teams;
   const url = `https://site.api.espn.com/apis/site/v2/sports/${espnSport}/${espnLeague}/injuries`;
   const data = await fetchJson<EspnInjuriesResponse>(url);
-  const teams = data?.injuries ?? cached?.teams ?? [];
-  rawCache.set(cacheKey, { at: Date.now(), teams });
-  return teams;
+  if (data && Array.isArray(data.injuries)) {
+    rawCache.set(cacheKey, { at: Date.now(), teams: data.injuries });
+    return data.injuries;
+  }
+  // Never cache a failed network fetch as an empty 30-minute result.
+  return cached?.teams ?? [];
 }
 
 /** Team-vertical view: OUT counts + notes keyed by normalized team name. */
@@ -158,7 +166,7 @@ export async function fetchLeagueInjuries(
         detail: noteSummary(it),
         teamName: team.displayName ?? "",
         position: it.athlete?.position?.abbreviation ?? it.athlete?.position?.displayName ?? null,
-        rawStatus: it.status?.name ?? it.type?.description ?? null,
+        rawStatus: rawStatusName(it) ?? it.type?.description ?? null,
       });
     }
   }

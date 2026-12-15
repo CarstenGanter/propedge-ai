@@ -119,44 +119,45 @@ export async function generatePicksForDate(
     where: sportFilter ? { date, sport: sportFilter, status: "pending" } : { date, status: "pending" },
   });
 
-  // Picks you marked as taken must survive a re-rank. The marking belongs to the
-  // prop, but the Pick row is recreated below (and its bankroll entry cascades
-  // away with it), so capture both first and restore them after.
-  const takenBefore = await prisma.pick.findMany({
-    where: { ...pickScope, placedReal: true },
-    select: { playerPropId: true, bankrollEntries: { where: { entryType: "single" }, select: { stake: true, placedReal: true } } },
+  // Committed picks — anything you marked taken, placed a single bet on, or
+  // attached to a saved parlay — are NEVER deleted during a re-rank. Deleting
+  // them used to cascade-wipe all 15 frozen ParlayLeg contract fields, drop
+  // legs whose player was ruled OUT, and leave orphaned/duplicate BankrollEntry
+  // rows (BankrollEntry.pick uses onDelete: SetNull). Instead we preserve their
+  // Pick rows in place and only delete uncommitted pending picks.
+  const committedPicks = await prisma.pick.findMany({
+    where: {
+      ...pickScope,
+      OR: [{ placedReal: true }, { parlayLegs: { some: {} } }, { bankrollEntries: { some: {} } }],
+    },
+    select: {
+      id: true,
+      playerPropId: true,
+      placedReal: true,
+      closingProb: true,
+      closingCapturedAt: true,
+      _count: { select: { parlayLegs: true } },
+    },
   });
-  const takenStakes = new Map<string, { stake: number | null; placedReal: boolean }>();
-  for (const t of takenBefore) {
-    const entry = t.bankrollEntries[0];
-    takenStakes.set(t.playerPropId, { stake: entry?.stake ?? null, placedReal: entry?.placedReal ?? true });
-  }
+  const committedByProp = new Map(committedPicks.map((p) => [p.playerPropId, p]));
 
-  // Saved slips must survive a re-rank too. ParlayLeg cascades when its Pick is
-  // deleted, which silently emptied slips and left them pending forever with
-  // their stake stranded in the bankroll. Legs belong to the prop, so remember
-  // which parlay wanted which prop and rebuild them against the new pick rows.
-  const legsBefore = await prisma.parlayLeg.findMany({
-    where: { pick: pickScope },
-    select: { parlayId: true, pickId: true, status: true, pick: { select: { playerPropId: true } } },
-  });
-  const legsByProp = new Map<string, { parlayId: string; status: string }[]>();
-  for (const l of legsBefore) {
-    const list = legsByProp.get(l.pick.playerPropId) ?? [];
-    list.push({ parlayId: l.parlayId, status: l.status });
-    legsByProp.set(l.pick.playerPropId, list);
-  }
-
-  // Closing lines are captured once, near kickoff, and cost credits. A re-rank
-  // after that point used to delete them along with the pick rows.
+  // Closing lines are captured once, near kickoff, and cost credits. Preserve
+  // them even on uncommitted picks that get re-ranked cleanly.
   const closingBefore = await prisma.pick.findMany({
     where: { ...pickScope, closingProb: { not: null } },
     select: { playerPropId: true, closingProb: true, closingCapturedAt: true },
   });
   const closingByProp = new Map(closingBefore.map((c) => [c.playerPropId, c]));
 
-  // Drop existing pending picks for the date (scoped to sport when requested) so we can re-rank cleanly.
-  await prisma.pick.deleteMany({ where: pickScope });
+  // Drop ONLY uncommitted pending picks for the date (scoped to sport when requested).
+  await prisma.pick.deleteMany({
+    where: {
+      ...pickScope,
+      placedReal: false,
+      parlayLegs: { none: {} },
+      bankrollEntries: { none: {} },
+    },
+  });
 
   // Pre-warm live game logs concurrently so the scoring loop hits cache.
   if (!settings.demoMode && settings.enableWebResearch) {
@@ -250,8 +251,7 @@ export async function generatePicksForDate(
     if (
       consensus &&
       prop.underdogPickMultiplier == null &&
-      !takenStakes.has(prop.id) &&
-      !legsByProp.has(prop.id)
+      !committedByProp.has(prop.id)
     ) {
       const side = favouredSide(consensus, prop.underdogLine ?? prop.line);
       if (side !== prop.direction) {
@@ -374,69 +374,69 @@ export async function generatePicksForDate(
     selected = candidates.slice(0, settings.maxDailyPicks);
   }
 
-  // The selection, plus anything you took or put in a slip. Those are real
-  // bets; letting a re-rank drop them orphaned slips and stranded stakes.
-  const committed = (id: string) => takenStakes.has(id) || legsByProp.has(id);
+  // The selection, plus anything committed that also passed scoring. Committed
+  // picks whose prop was filtered (e.g. ruled OUT or stale quotes) already stay
+  // intact in the DB because we never deleted them above.
   const chosenIds = new Set(selected.map((c) => c.prop.id));
-  const top = [...selected, ...candidates.filter((c) => !chosenIds.has(c.prop.id) && committed(c.prop.id))];
+  const top = [...selected, ...candidates.filter((c) => !chosenIds.has(c.prop.id) && committedByProp.has(c.prop.id))];
 
   let rank = 1;
   let restored = 0;
   let relinkedLegs = 0;
   for (const { prop, analysis, entryProb } of top) {
-    const wasTaken = takenStakes.get(prop.id);
+    const existing = committedByProp.get(prop.id);
     const closing = closingByProp.get(prop.id);
-    const created = await prisma.pick.create({
-      data: {
-        ...pickCreateData(prop, analysis, entryProb, rank++, settings),
-        placedReal: wasTaken != null,
-        closingProb: closing?.closingProb ?? null,
-        closingCapturedAt: closing?.closingCapturedAt ?? null,
-      },
-    });
-
-    // Re-attach the bankroll entry that cascaded away with the old pick row.
-    if (wasTaken) {
-      await prisma.bankrollEntry.create({
+    if (existing) {
+      // Update the committed pick in place so its frozen ParlayLegs and BankrollEntries stay intact.
+      const nextData = pickCreateData(prop, analysis, entryProb, rank++, settings);
+      await prisma.pick.update({
+        where: { id: existing.id },
         data: {
-          date,
-          pickId: created.id,
-          entryType: "single",
-          stake: wasTaken.stake ?? created.recommendedStake,
-          payout: 0,
-          profitLoss: 0,
-          status: "pending",
-          placedReal: wasTaken.placedReal,
-          isDemo: prop.isDemo,
+          confidenceScore: nextData.confidenceScore,
+          edgeScore: nextData.edgeScore,
+          riskLevel: nextData.riskLevel,
+          rank: nextData.rank,
+          recommendedStake: nextData.recommendedStake,
+          reasoningSummary: nextData.reasoningSummary,
+          deepDiveAnalysis: nextData.deepDiveAnalysis,
+          verdict: nextData.verdict,
+          scoreBreakdownJson: nextData.scoreBreakdownJson,
+          evidenceJson: nextData.evidenceJson,
+          warningsJson: nextData.warningsJson,
+          reasonsForJson: nextData.reasonsForJson,
+          reasonsAgainstJson: nextData.reasonsAgainstJson,
+          tagsJson: nextData.tagsJson,
+          modelVersion: nextData.modelVersion,
+          scoringProfile: nextData.scoringProfile,
+          marketProb: nextData.marketProb,
+          rawProb: nextData.rawProb,
+          probClipped: nextData.probClipped,
+          closingProb: existing.closingProb ?? closing?.closingProb ?? null,
+          closingCapturedAt: existing.closingCapturedAt ?? closing?.closingCapturedAt ?? null,
         },
       });
-      restored++;
-    }
-
-    // Re-attach this prop's slip legs to the pick row that replaced the old one.
-    for (const leg of legsByProp.get(prop.id) ?? []) {
-      await prisma.parlayLeg.create({
-        data: { parlayId: leg.parlayId, pickId: created.id, status: leg.status },
+      if (existing.placedReal) restored++;
+      relinkedLegs += existing._count.parlayLegs;
+    } else {
+      await prisma.pick.create({
+        data: {
+          ...pickCreateData(prop, analysis, entryProb, rank++, settings),
+          placedReal: false,
+          closingProb: closing?.closingProb ?? null,
+          closingCapturedAt: closing?.closingCapturedAt ?? null,
+        },
       });
-      relinkedLegs++;
     }
-    legsByProp.delete(prop.id);
+  }
+  // Keep any preserved committed picks whose prop was filtered out ranked cleanly at the end.
+  for (const existing of committedPicks) {
+    if (!top.some((t) => t.prop.id === existing.playerPropId)) {
+      await prisma.pick.update({ where: { id: existing.id }, data: { rank: rank++ } });
+      if (existing.placedReal) restored++;
+      relinkedLegs += existing._count.parlayLegs;
+    }
   }
 
-  // Any slip leg whose prop no longer makes the board would leave the slip
-  // unsettleable, so say so rather than losing it quietly.
-  const orphanedLegs = [...legsByProp.values()].reduce((n, l) => n + l.length, 0);
-  if (orphanedLegs > 0) {
-    filters[`Slip legs dropped from the board (saved slips affected)`] = orphanedLegs;
-  }
-
-  // A pick you took that no longer clears the bar would silently vanish — say so.
-  const droppedTaken = [...takenStakes.keys()].filter(
-    (propId) => !top.some((t) => t.prop.id === propId),
-  ).length;
-  if (droppedTaken > 0) {
-    filters[`Dropped from the board but you had taken ${droppedTaken}`] = droppedTaken;
-  }
   if (sideFlips > 0) {
     filters["Switched to the side the books favour at Underdog's line"] = sideFlips;
   }

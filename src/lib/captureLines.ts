@@ -13,7 +13,8 @@ import { pricedAt } from "@/lib/analysis/marketConsensus";
 import { consensusOf, parseSnapshot } from "@/lib/marketSnapshot";
 import { saveQuotes } from "@/lib/oddsStore";
 import { playedLine } from "@/lib/settlement";
-import { recordOddsCredits } from "@/lib/providerCache";
+import { getOddsCredits, recordOddsCredits } from "@/lib/providerCache";
+import { getSettings } from "@/lib/settings";
 import { withCreditKind } from "@/lib/creditLedger";
 import { marketsForEvent } from "@/lib/closingPlan";
 import type { Direction, Sport, TeamSide } from "@/types";
@@ -52,6 +53,16 @@ export async function captureClosingLines(opts?: {
 }): Promise<CaptureSummary> {
   if (!hasKey("ODDS_API_KEY")) {
     return { ok: false, teamPicksUpdated: 0, propPicksUpdated: 0, creditsRemaining: null, error: "No ODDS_API_KEY set in .env" };
+  }
+  const [knownCredits, settings] = await Promise.all([getOddsCredits(), getSettings()]);
+  if (knownCredits != null && knownCredits.remaining <= settings.oddsCreditFloor) {
+    return {
+      ok: false,
+      teamPicksUpdated: 0,
+      propPicksUpdated: 0,
+      creditsRemaining: knownCredits.remaining,
+      error: `Blocked — Odds API credits (${knownCredits.remaining}) are at or below your ${settings.oddsCreditFloor}-credit floor.`,
+    };
   }
   const date = opts?.date ?? todaySlate();
   const apiKey = process.env.ODDS_API_KEY!;
