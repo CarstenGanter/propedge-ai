@@ -61,10 +61,11 @@ function exactKellyFraction(outcomes: { prob: number; netReturn: number }[]): nu
  */
 export function prizePicksFlexSlipEV(
   legs: FlexLegInput[],
-  opts?: { topMultiplier?: number | null },
+  opts?: { topMultiplier?: number | null; payoutTable?: Record<number, Record<number, number>> },
 ): FlexSlipEconomics | null {
   const n = legs.length;
-  const baseTable = PRIZEPICKS_FLEX_PAYOUTS[n];
+  const payoutTable = opts?.payoutTable ?? PRIZEPICKS_FLEX_PAYOUTS;
+  const baseTable = payoutTable[n];
   if (!baseTable || n < 3) return null;
 
   const parsed = legs.map((l) => {
@@ -119,7 +120,7 @@ export function prizePicksFlexSlipEV(
       } else if (active === n && hits === n) {
         mult = topMultiplier;
       } else {
-        mult = PRIZEPICKS_FLEX_PAYOUTS[active]?.[hits] ?? 0;
+        mult = payoutTable[active]?.[hits] ?? 0;
       }
       expectedReturn += pk * mult;
       if (mult > 0) pAnyCash += pk;
@@ -181,6 +182,76 @@ export function hasTwoTeams(edges: CrossSportPrizePicksEdge[]): boolean {
     return new Set(edges.map((e) => `${e.sport}:${e.playerTeamId}`)).size >= 2;
   }
   return false;
+}
+
+export interface FlexCorrelationNote {
+  kind: "negative" | "positive";
+  legA: string;
+  legB: string;
+  reason: string;
+}
+
+const COMPETING_STATS = new Set(["Points", "Rebounds", "Receptions", "Receiving Yards", "Rushing Yards"]);
+
+/**
+ * Flag same-team / same-game correlation traps and positive stacks on a Flex slip.
+ * Because Flex payouts are convex (0, 0, 0, 0.4x, 2x, 10x), even a single
+ * negatively correlated pair (rho ≈ -0.3) cuts 5-Flex EV by ~8 percentage points.
+ */
+export function detectFlexCorrelationWarnings(edges: CrossSportPrizePicksEdge[]): FlexCorrelationNote[] {
+  const notes: FlexCorrelationNote[] = [];
+  for (let i = 0; i < edges.length; i++) {
+    for (let j = i + 1; j < edges.length; j++) {
+      const a = edges[i];
+      const b = edges[j];
+      if (gameKey(a) !== gameKey(b)) continue;
+      const sameTeam =
+        a.playerTeamId != null && b.playerTeamId != null
+          ? a.playerTeamId === b.playerTeamId
+          : normalizeTeamName(a.team) === normalizeTeamName(b.team) && a.playerTeamId == null && b.playerTeamId == null;
+      if (!sameTeam) continue;
+
+      // Positive stack: playmaker Assists/Passing Yards + teammate Points/Receiving Yards in same direction.
+      const isPlaymakerStack =
+        ((a.propType === "Assists" && b.propType === "Points") ||
+          (b.propType === "Assists" && a.propType === "Points") ||
+          (a.propType === "Passing Yards" && (b.propType === "Receiving Yards" || b.propType === "Receptions")) ||
+          (b.propType === "Passing Yards" && (a.propType === "Receiving Yards" || a.propType === "Receptions"))) &&
+        a.direction === b.direction;
+
+      if (isPlaymakerStack) {
+        notes.push({
+          kind: "positive",
+          legA: a.playerName,
+          legB: b.playerName,
+          reason: `Positive stack (${a.propType} + ${b.propType} ${a.direction}) — boosts Flex hit rate if PrizePicks keeps full payout.`,
+        });
+        continue;
+      }
+
+      // Negative correlation trap: same-team teammates competing for the same finite volume stat in the same direction,
+      // OR playmaker vs scorer in opposite directions.
+      const isCompetingVolume = a.propType === b.propType && COMPETING_STATS.has(a.propType) && a.direction === b.direction;
+      const isOppositeStack =
+        ((a.propType === "Assists" && b.propType === "Points") ||
+          (b.propType === "Assists" && a.propType === "Points") ||
+          (a.propType === "Passing Yards" && (b.propType === "Receiving Yards" || b.propType === "Receptions")) ||
+          (b.propType === "Passing Yards" && (a.propType === "Receiving Yards" || a.propType === "Receptions"))) &&
+        a.direction !== b.direction;
+
+      if (isCompetingVolume || isOppositeStack) {
+        notes.push({
+          kind: "negative",
+          legA: a.playerName,
+          legB: b.playerName,
+          reason: isCompetingVolume
+            ? `Negative correlation risk: ${a.playerName} & ${b.playerName} compete for the same ${a.propType} (${a.direction}) — cuts Flex EV sharply.`
+            : `Negative correlation risk: ${a.playerName} (${a.propType} ${a.direction}) vs ${b.playerName} (${b.propType} ${b.direction}) work against each other.`,
+        });
+      }
+    }
+  }
+  return notes;
 }
 
 export interface BestFlexSlipSelection {

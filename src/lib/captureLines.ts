@@ -113,7 +113,9 @@ export async function captureClosingLines(opts?: {
       },
       include: { playerProp: true },
     });
-    const marketPicks = picks.filter((p) => p.playerProp.source === "The Odds API");
+    const marketPicks = picks.filter(
+      (p) => p.playerProp.source === "The Odds API" || p.playerProp.source === "SportsGameOdds",
+    );
     const sports = [...new Set(marketPicks.map((p) => p.playerProp.sport))]
       .filter(oddsApiSupportsSport)
       .filter((s) => !opts?.sports || opts.sports.includes(s as Sport)) as Sport[];

@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  detectFlexCorrelationWarnings,
   hasTwoTeams,
   prizePicksFlexSlipEV,
   recommendedFlexStake,
@@ -105,6 +106,7 @@ export function CrossSportFlexBuilderCard({
   const negativeEvWarning = economics != null && economics.ev <= 0;
 
   const twoTeamsOk = hasTwoTeams(selectedEdges);
+  const correlationNotes = React.useMemo(() => detectFlexCorrelationWarnings(selectedEdges), [selectedEdges]);
   const canSubmit = selectedEdges.length >= 3 && selectedEdges.length <= 6 && twoTeamsOk && stakeValid && !submitting;
 
   const sportMix = React.useMemo(() => {
@@ -468,6 +470,18 @@ export function CrossSportFlexBuilderCard({
               PrizePicks requires players from at least 2 different teams (different games, or verified opposing teams).
             </p>
           )}
+          {correlationNotes.map((note, idx) => (
+            <p
+              key={idx}
+              className={cn(
+                "mt-2 flex items-center gap-1.5 text-xs",
+                note.kind === "negative" ? "text-danger" : "text-success",
+              )}
+            >
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              {note.reason}
+            </p>
+          ))}
           {negativeEvWarning && (
             <p className="mt-2 flex items-center gap-1.5 text-xs text-danger">
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />

@@ -22,7 +22,10 @@ export interface BookProfile {
 
 export const BOOK_PROFILES: Record<string, BookProfile> = {
   fanduel: { weight: 1.5, group: "fanduel", role: "sportsbook" },
+  novig: { weight: 1.5, group: "novig", role: "sportsbook" },
   williamhill_us: { weight: 1.5, group: "caesars", role: "sportsbook" },
+  prophetx: { weight: 1.3, group: "prophetx", role: "sportsbook" },
+  pinnacle: { weight: 1.3, group: "pinnacle", role: "sportsbook" },
   betonlineag: { weight: 1.2, group: "betonline", role: "sportsbook" },
   lowvig: { weight: 1.2, group: "betonline", role: "sportsbook" },
   draftkings: { weight: 1.0, group: "draftkings", role: "sportsbook" },
@@ -38,6 +41,9 @@ export const BOOK_PROFILES: Record<string, BookProfile> = {
   prizepicks: { weight: 0, group: "prizepicks", role: "dfs" },
   pick6: { weight: 0, group: "pick6", role: "dfs" },
   dabble_us_dfs: { weight: 0, group: "dabble", role: "dfs" },
+  sleeper: { weight: 0, group: "sleeper", role: "dfs" },
+  chalkboard: { weight: 0, group: "chalkboard", role: "dfs" },
+  betr: { weight: 0, group: "betr", role: "dfs" },
 };
 
 /** A book not in the table still counts, a little, as its own group. */

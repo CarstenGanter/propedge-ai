@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/db/client";
-import { fetchPlayerProps } from "@/lib/providers/live/theOddsApi";
+import { fetchPlayerProps, type FetchPropsResult } from "@/lib/providers/live/theOddsApi";
+import { fetchSportsGameOddsProps, sportsGameOddsSupportsSport } from "@/lib/providers/live/sportsGameOdds";
 import { hasKey } from "@/lib/providers/config";
 import { getOddsCredits, recordOddsCredits } from "@/lib/providerCache";
 import { getSettings } from "@/lib/settings";
@@ -58,31 +59,62 @@ export async function ingestOddsPropsForSport(
   opts: IngestOptions | number = {},
 ): Promise<OddsIngestResult> {
   const options: IngestOptions = typeof opts === "number" ? { maxEvents: opts } : opts;
-  if (!hasKey("ODDS_API_KEY")) {
-    return { ok: false, sport, imported: 0, events: 0, creditsRemaining: null, dates: [], error: "No ODDS_API_KEY set in .env" };
-  }
-  const [credits, settings] = await Promise.all([getOddsCredits(), getSettings()]);
-  if (credits != null && credits.remaining <= settings.oddsCreditFloor) {
-    return {
-      ok: false,
-      sport,
-      imported: 0,
-      events: 0,
-      creditsRemaining: credits.remaining,
-      dates: [],
-      error: `Blocked — Odds API credits (${credits.remaining}) are at or below your ${settings.oddsCreditFloor}-credit floor.`,
-    };
-  }
   const toSlate = options.toSlate ?? ((iso: string) => toSlateDate(new Date(iso)));
+  const useSgo = hasKey("SPORTSGAMEODDS_API_KEY") && sportsGameOddsSupportsSport(sport);
 
-  const result = await fetchPlayerProps(process.env.ODDS_API_KEY!, sport, {
-    maxEvents: options.maxEvents ?? 10,
-    slateDate: options.slateDate,
-    toSlate,
-    propTypes: options.propTypes,
-    eventFilter: options.eventFilter,
-  });
-  await recordOddsCredits(result.status.remaining, result.status.used);
+  let result: FetchPropsResult | null = null;
+  let sourceLabel: "SportsGameOdds" | "The Odds API" = "The Odds API";
+
+  if (useSgo) {
+    const sgoResult = await fetchSportsGameOddsProps(process.env.SPORTSGAMEODDS_API_KEY!, sport, {
+      maxEvents: options.maxEvents ?? 15,
+      slateDate: options.slateDate,
+      toSlate,
+      propTypes: options.propTypes,
+      eventFilter: options.eventFilter,
+    });
+    if (sgoResult.status.ok && sgoResult.props.length > 0) {
+      result = sgoResult;
+      sourceLabel = "SportsGameOdds";
+    }
+  }
+
+  if (!result) {
+    if (!hasKey("ODDS_API_KEY")) {
+      return {
+        ok: false,
+        sport,
+        imported: 0,
+        events: 0,
+        creditsRemaining: null,
+        dates: [],
+        error: useSgo
+          ? "SportsGameOdds returned no props and no ODDS_API_KEY fallback is set in .env"
+          : "No ODDS_API_KEY or SPORTSGAMEODDS_API_KEY set in .env",
+      };
+    }
+    const [credits, settings] = await Promise.all([getOddsCredits(), getSettings()]);
+    if (credits != null && credits.remaining <= settings.oddsCreditFloor) {
+      return {
+        ok: false,
+        sport,
+        imported: 0,
+        events: 0,
+        creditsRemaining: credits.remaining,
+        dates: [],
+        error: `Blocked — Odds API credits (${credits.remaining}) are at or below your ${settings.oddsCreditFloor}-credit floor.`,
+      };
+    }
+
+    result = await fetchPlayerProps(process.env.ODDS_API_KEY!, sport, {
+      maxEvents: options.maxEvents ?? 10,
+      slateDate: options.slateDate,
+      toSlate,
+      propTypes: options.propTypes,
+      eventFilter: options.eventFilter,
+    });
+    await recordOddsCredits(result.status.remaining, result.status.used);
+  }
   // When these quotes were fetched: the odds store and any forecast logged from them are as of this time.
   const fetchedAtDate = new Date();
   await saveQuotes(result.quotes, fetchedAtDate, "slate");
@@ -115,7 +147,7 @@ export async function ingestOddsPropsForSport(
       propType: p.propType,
       line: p.line,
       direction: p.direction,
-      source: "The Odds API",
+      source: sourceLabel,
       projection: p.projection,
       gameStartTime: new Date(p.commenceTime),
       marketDataJson: JSON.stringify({ ...snapshotFrom(p), fetchedAt }),
@@ -126,7 +158,7 @@ export async function ingestOddsPropsForSport(
 
   const stored = await prisma.playerProp.findMany({
     where: {
-      source: "The Odds API",
+      source: { in: ["The Odds API", "SportsGameOdds"] },
       sport,
       status: { in: ["pending", "withdrawn"] },
       ...(options.slateDate ? { date: options.slateDate } : {}),

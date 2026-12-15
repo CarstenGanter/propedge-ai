@@ -172,6 +172,21 @@ export const PICKEM_MULTIPLIERS: Record<number, number> = Object.fromEntries(
 export const PRIZEPICKS_POWER_PLAY = { legs: 5, multiplier: 20 } as const;
 export const PRIZEPICKS_LEG_BAR = breakEvenPerLeg(PRIZEPICKS_POWER_PLAY.multiplier, PRIZEPICKS_POWER_PLAY.legs)!;
 export const PRIZEPICKS_FIVE_FLEX_BAR = 0.5425253777362739;
+/** PrizePicks 6-Pick Flex (25x / 2x / 0.4x): exact equal-leg break-even (54.21%). */
+export const PRIZEPICKS_SIX_FLEX_BAR = 0.5420596997070077;
+/** Underdog 6-Pick Insured/Flex (25x / 2.6x / 0.25x, all standard 1.0x legs): lowest standard break-even (53.82%). */
+export const UNDERDOG_SIX_FLEX_BAR = 0.5382014480013766;
+/** PrizePicks / Underdog 3-Pick Power/Standard upgraded to 6x (55.03% per leg). */
+export const PRIZEPICKS_THREE_POWER_BAR = breakEvenPerLeg(6, 3)!;
+
+/** Underdog Flex/Insured payout multipliers (all standard 1.0x legs). */
+export const UNDERDOG_FLEX_PAYOUTS: Record<number, Record<number, number>> = {
+  6: { 6: 25, 5: 2.6, 4: 0.25 },
+  5: { 5: 10, 4: 2.5 },
+  4: { 4: 6, 3: 1.5 },
+  3: { 3: 3, 2: 1 },
+  2: { 2: 3 },
+};
 
 /**
  * The hit rate a pick needs to be worth its place: one over its payout. A pick

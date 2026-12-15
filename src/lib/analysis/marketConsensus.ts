@@ -216,6 +216,51 @@ export function multiplicativeDevig(over: number, under: number): number {
   return po / (po + pu);
 }
 
+/**
+ * Additive de-vig (mathematically identical to Shin on 2-way props):
+ * subtracts half the total overround from each side, clamped to (0, 1).
+ */
+export function additiveDevig(over: number, under: number): number {
+  const po = americanToProb(over);
+  const pu = americanToProb(under);
+  const vig = po + pu - 1;
+  return Math.max(0.001, Math.min(0.999, po - vig / 2));
+}
+
+export interface WorstCaseDevigResult {
+  /** Conservative fair P(Over): min(Multiplicative, Additive/Shin, Power). */
+  over: number;
+  /** Conservative fair P(Under): min(1 - Mult, 1 - Add, 1 - Power). */
+  under: number;
+  multOver: number;
+  addOver: number;
+  powerOver: number;
+  /** Bookmaker overround / hold (e.g. 0.045 = 4.5% hold). */
+  hold: number;
+  /** Market width in American cents (e.g. -135/+105 -> 30 cents). */
+  widthCents: number;
+}
+
+/**
+ * Worst-Case de-vig (CrazyNinjaOdds / OddsJam conservative standard):
+ * computes Multiplicative, Additive/Shin, and Power de-vig and takes the
+ * lowest fair win probability for the target side to eliminate false +EV edges.
+ */
+export function worstCaseDevig(over: number, under: number): WorstCaseDevigResult {
+  const po = americanToProb(over);
+  const pu = americanToProb(under);
+  const multOver = multiplicativeDevig(over, under);
+  const addOver = additiveDevig(over, under);
+  const powerOver = powerDevig(over, under) ?? multOver;
+  const overFair = Math.min(multOver, addOver, powerOver);
+  const underFair = Math.min(1 - multOver, 1 - addOver, 1 - powerOver);
+  const hold = po + pu - 1;
+  // American cent width: e.g. -135/+105 -> 30¢; -110/-110 -> 20¢.
+  const norm = (o: number) => (o > 0 ? o - 100 : o + 100);
+  const widthCents = Math.abs(norm(over) + norm(under));
+  return { over: overFair, under: underFair, multOver, addOver, powerOver, hold, widthCents };
+}
+
 export function devig(over: number, under: number): number {
   return powerDevig(over, under) ?? multiplicativeDevig(over, under);
 }

@@ -21,7 +21,7 @@ async function uncapturedGames(date: string): Promise<UncapturedGame[]> {
       status: "pending",
       isDemo: false,
       closingProb: null,
-      playerProp: { sport: "NFL", source: "The Odds API" },
+      playerProp: { sport: "NFL", source: { in: ["The Odds API", "SportsGameOdds"] } },
     },
     select: {
       placedReal: true,
