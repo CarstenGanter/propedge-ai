@@ -11,6 +11,7 @@ import {
 import { generatePicksForDate, type GenerationSummary } from "@/lib/generate";
 import { addPropToBoard } from "@/lib/addToBoard";
 import { fetchLeagueInjuries } from "@/lib/providers/live/espnInjuries";
+import { runNbaInjuryWatch } from "@/lib/nba/injuryWatch";
 import type { Direction } from "@/types";
 
 function revalidateNba() {
@@ -46,13 +47,21 @@ export async function addNbaPropToBoardAction(
   return { ok: r.ok, error: r.error };
 }
 
-/** Free (0 credits): force-refresh ESPN's NBA injury report to catch late scratches before tipoff. */
-export async function refreshNbaInjuriesAction(): Promise<{ total: number; out: number; questionable: number }> {
-  const list = await fetchLeagueInjuries("basketball", "nba", { forceRefresh: true });
+/** Free (0 credits): force-refresh ESPN's NBA injury report and log any new status flips. */
+export async function refreshNbaInjuriesAction(): Promise<{
+  total: number;
+  out: number;
+  questionable: number;
+  changes: number;
+}> {
+  const watchLine = await runNbaInjuryWatch("manual").catch(() => "");
+  const list = await fetchLeagueInjuries("basketball", "nba");
+  const match = /(\d+)\s+NBA status change/.exec(watchLine);
   revalidateNba();
   return {
     total: list.length,
     out: list.filter((i) => i.status === "out" || i.status === "doubtful").length,
     questionable: list.filter((i) => i.status === "questionable").length,
+    changes: match ? Number(match[1]) : 0,
   };
 }

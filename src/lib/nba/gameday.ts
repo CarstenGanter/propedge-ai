@@ -12,6 +12,8 @@ import type { SerializedPick } from "@/lib/dto";
 import type { ScoringProfile } from "@/types";
 import { findNbaGame, getNbaSlate, previousNbaSlateDate, resolveNbaSlateDate, type NbaGame } from "./schedule";
 import { NBA_DEFAULT_MARKETS, NBA_DEFAULT_MAX_GAMES } from "./slate";
+import { getNbaLineupShocks } from "./lineupShockData";
+import type { NbaLineupShockAlert } from "./lineupShock";
 
 export type NbaPrizePicksEdge = PrizePicksEdge;
 
@@ -36,6 +38,8 @@ export interface NbaGamedayData {
   unmatchedPicks: SerializedPick[];
   /** Reliable PrizePicks fixed-multiplier +EV edges across ALL stored NBA props on this date (even if not on Underdog). */
   prizePicksEdges: NbaPrizePicksEdge[];
+  /** Star/starter late-scratch lineup shock alerts with 1-click 3-credit game sniping. */
+  lineupShocks: NbaLineupShockAlert[];
   prevDate: string | null;
   nextDate: string | null;
   pickCount: number;
@@ -116,6 +120,7 @@ export async function getNbaGamedayData(date: string, today: string): Promise<Nb
 
   // Scan ALL stored pending NBA props for reliable, fresh (<6h) PrizePicks fixed-payout +EV edges.
   const prizePicksEdges = scanPrizePicksEdges(pendingProps, boardPropIds);
+  const lineupShocks = await getNbaLineupShocks({ date, games: slate, injuries: leagueInjuries });
 
   return {
     date,
@@ -123,6 +128,7 @@ export async function getNbaGamedayData(date: string, today: string): Promise<Nb
     games,
     unmatchedPicks: picks.filter((p) => !matched.has(p.id)),
     prizePicksEdges,
+    lineupShocks,
     prevDate,
     nextDate: nextResolved?.date ?? null,
     pickCount: picks.length,

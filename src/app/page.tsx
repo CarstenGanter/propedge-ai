@@ -17,7 +17,10 @@ import { StatCard, EmptyState, SectionHeading } from "@/components/common";
 import { PickCard } from "@/components/PickCard";
 import { DemoDataBadge } from "@/components/badges";
 import { CrossSportFlexBuilderCard } from "@/components/CrossSportFlexBuilderCard";
+import { NbaLineupShockCard } from "@/components/nba/NbaLineupShockCard";
 import { getTodayCrossSportFlexPool } from "@/lib/prizePicksToday";
+import { getNbaLineupShocks } from "@/lib/nba/lineupShockData";
+import { hasKey } from "@/lib/providers/config";
 import {
   getAllPickRecords,
   getAllTeamRecords,
@@ -35,7 +38,7 @@ import { formatSlate, isoWeekKey, monthKey, todaySlate } from "@/lib/utils/dates
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const [settings, records, bankroll, latestDate, pending, teamRecords, flexPool] = await Promise.all([
+  const [settings, records, bankroll, latestDate, pending, teamRecords, flexPool, nbaShocks] = await Promise.all([
     getSettings(),
     getAllPickRecords(),
     getBankrollRecords(),
@@ -43,6 +46,7 @@ export default async function DashboardPage() {
     getPendingPicks(),
     getAllTeamRecords(),
     getTodayCrossSportFlexPool(),
+    getNbaLineupShocks().catch(() => []),
   ]);
 
   const record = computeRecord(records);
@@ -169,6 +173,9 @@ export default async function DashboardPage() {
           icon={<Percent className="h-5 w-5" />}
         />
       </div>
+
+      {/* NBA Star-Out Lineup Shock Alert (auto-hides when quiet) */}
+      <NbaLineupShockCard alerts={nbaShocks} oddsConfigured={hasKey("ODDS_API_KEY")} compact />
 
       {/* Cross-Sport PrizePicks 5-Flex Slip Builder (NFL + NBA pooled) */}
       <CrossSportFlexBuilderCard

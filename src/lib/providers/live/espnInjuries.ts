@@ -22,6 +22,8 @@ export interface PlayerInjuryEntry {
   status: InjuryStatus;
   detail: string; // e.g. "Out — Achilles"
   teamName: string;
+  position?: string | null;
+  rawStatus?: string | null;
 }
 
 interface EspnInjuryItem {
@@ -155,6 +157,8 @@ export async function fetchLeagueInjuries(
         status: statusOf(it),
         detail: noteSummary(it),
         teamName: team.displayName ?? "",
+        position: it.athlete?.position?.abbreviation ?? it.athlete?.position?.displayName ?? null,
+        rawStatus: it.status?.name ?? it.type?.description ?? null,
       });
     }
   }

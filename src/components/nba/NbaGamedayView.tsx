@@ -14,6 +14,7 @@ import { UnderdogLineTable } from "@/components/nfl/UnderdogLineTable";
 import { NflSlipsPanel } from "@/components/nfl/NflSlipsPanel";
 import { NbaFetchButton } from "./NbaFetchButton";
 import { NbaGameCard } from "./NbaGameCard";
+import { NbaLineupShockCard } from "./NbaLineupShockCard";
 import { addNbaPropToBoardAction, generateNbaPicksAction, refreshNbaInjuriesAction } from "@/server/actions/nba";
 import { formatSlate } from "@/lib/utils/dates";
 import type { NbaGamedayData } from "@/lib/nba/gameday";
@@ -148,8 +149,11 @@ export function NbaGamedayView({ data }: { data: NbaGamedayData }) {
         </div>
       </div>
 
-      {/* Free NBA Injury Watch — spot late scratches BEFORE spending Odds API credits */}
-      {injuredUpcoming.length > 0 && (
+      {/* NBA Star-Out Lineup Shock Alert — 1-click 3-credit game sniper */}
+      <NbaLineupShockCard alerts={data.lineupShocks} oddsConfigured={s.oddsConfigured} />
+
+      {/* General NBA Injury Watch — remaining games with rotation injuries */}
+      {injuredUpcoming.length > 0 && data.lineupShocks.length === 0 && (
         <Card className="border-warning/30 bg-warning/[0.04]">
           <CardHeader className="pb-3">
             <CardTitle className="flex flex-wrap items-center gap-2 text-sm">

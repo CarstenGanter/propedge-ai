@@ -1,6 +1,7 @@
 import { runAutoCapture } from "@/lib/nfl/runAutoCapture";
 import { runAutoSettle } from "@/lib/runAutoSettle";
 import { runInjuryWatch } from "@/lib/nfl/injuryWatch";
+import { runNbaInjuryWatch } from "@/lib/nba/injuryWatch";
 import { runNewsFetches } from "@/lib/nfl/newsFetch";
 
 /**
@@ -28,7 +29,7 @@ const g = globalThis as {
 
 async function tick() {
   // Quiet unless something happened — a skip every 15 minutes is noise.
-  for (const [name, run] of [["capture", runAutoCapture], ["settle", runAutoSettle], ["injury-watch", runInjuryWatch], ["news-fetch", runNewsFetches]] as const) {
+  for (const [name, run] of [["capture", runAutoCapture], ["settle", runAutoSettle], ["injury-watch", runInjuryWatch], ["nba-injury-watch", runNbaInjuryWatch], ["news-fetch", runNewsFetches]] as const) {
     try {
       const line = await run("app");
       if (!line.includes(": skip") && !line.includes("skip —")) console.log(line);

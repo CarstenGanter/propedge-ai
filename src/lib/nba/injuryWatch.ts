@@ -1,0 +1,124 @@
+import "server-only";
+import { prisma } from "@/lib/db/client";
+import { releaseLock, tryAcquireLock } from "@/lib/providerCache";
+import { fetchLeagueInjuries } from "@/lib/providers/live/espnInjuries";
+import { todaySlate } from "@/lib/utils/dates";
+import { teamsMatch } from "@/lib/utils/teamName";
+import { getNbaSlate } from "./schedule";
+
+const LOCK_KEY = "lock:nba:injury-watch";
+const LOCK_TTL_MS = 5 * 60_000;
+
+/**
+ * Free (0 Odds API credits) NBA injury-status watcher.
+ * Polls ESPN's public NBA injury report for tonight's upcoming games and logs
+ * every status change (e.g., questionable -> out, active -> out) into
+ * `InjuryStatusChange` with the exact timestamp first observed, so the NBA
+ * Star-Out Lineup Shock Alert can highlight fresh late scratches.
+ */
+export async function runNbaInjuryWatch(
+  source: "launchd" | "app" | "manual",
+  now = new Date(),
+): Promise<string> {
+  const stamp = now.toISOString();
+  const log = (msg: string) => `[${stamp}] ${source} nba-injury-watch: ${msg}`;
+
+  if (!(await tryAcquireLock(LOCK_KEY, source, LOCK_TTL_MS))) {
+    return log("skip — already running");
+  }
+
+  try {
+    const today = todaySlate();
+    const games = (await getNbaSlate(today)).filter(
+      (g) => !g.completed && Date.parse(g.tipoffISO) > now.getTime() - 5 * 60_000,
+    );
+    if (games.length === 0) return log("skip — no upcoming NBA games today");
+
+    const injuries = await fetchLeagueInjuries("basketball", "nba", { forceRefresh: true });
+    if (injuries.length === 0) return log("skip — ESPN returned empty NBA injury feed");
+
+    let changes = 0;
+    let toOut = 0;
+    const hotNames: string[] = [];
+
+    for (const game of games) {
+      const relevant = injuries.filter(
+        (i) => teamsMatch(i.teamName, game.away.name) || teamsMatch(i.teamName, game.home.name),
+      );
+      if (relevant.length === 0) continue;
+
+      const existing = await prisma.injuryStatusChange.findMany({
+        where: { eventId: game.eventId },
+        orderBy: { detectedAt: "asc" },
+        select: { team: true, playerName: true, toStatus: true },
+      });
+      const previous = new Map<string, string>();
+      for (const r of existing) previous.set(`${r.team}|${r.playerName}`, r.toStatus);
+
+      const newRows: {
+        detectedAt: Date;
+        eventId: string;
+        kickoff: Date;
+        team: string;
+        playerName: string;
+        position: string | null;
+        fromStatus: string | null;
+        toStatus: string;
+        rawStatus: string | null;
+      }[] = [];
+
+      const seenNow = new Set<string>();
+      for (const inj of relevant) {
+        const key = `${inj.teamName}|${inj.playerName}`;
+        seenNow.add(key);
+        const prev = previous.get(key) ?? null;
+        if (prev === inj.status) continue;
+        newRows.push({
+          detectedAt: now,
+          eventId: game.eventId,
+          kickoff: new Date(game.tipoffISO),
+          team: inj.teamName,
+          playerName: inj.playerName,
+          position: inj.position ?? null,
+          fromStatus: prev,
+          toStatus: inj.status,
+          rawStatus: inj.rawStatus ?? inj.detail,
+        });
+        if (inj.status === "out" || inj.status === "doubtful") {
+          toOut++;
+          if (prev != null && prev !== "out" && prev !== "doubtful") {
+            hotNames.push(`${inj.playerName} (${prev} -> ${inj.status})`);
+          }
+        }
+      }
+
+      // If a previously listed player dropped off the injury report completely, mark cleared.
+      for (const [key, prevStatus] of previous.entries()) {
+        if (prevStatus === "cleared" || seenNow.has(key)) continue;
+        const [team, playerName] = key.split("|");
+        newRows.push({
+          detectedAt: now,
+          eventId: game.eventId,
+          kickoff: new Date(game.tipoffISO),
+          team,
+          playerName,
+          position: null,
+          fromStatus: prevStatus,
+          toStatus: "cleared",
+          rawStatus: "Cleared from ESPN injury report",
+        });
+      }
+
+      if (newRows.length > 0) {
+        await prisma.injuryStatusChange.createMany({ data: newRows });
+        changes += newRows.length;
+      }
+    }
+
+    if (changes === 0) return log(`skip — no changes across ${games.length} NBA game(s)`);
+    const hotSuffix = hotNames.length > 0 ? ` [DOWNGRADED: ${hotNames.join(", ")}]` : "";
+    return log(`${changes} NBA status change(s) across ${games.length} game(s), ${toOut} to Out/Doubtful${hotSuffix}`);
+  } finally {
+    await releaseLock(LOCK_KEY);
+  }
+}

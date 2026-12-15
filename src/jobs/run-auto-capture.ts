@@ -11,6 +11,7 @@ import { prisma } from "@/lib/db/client";
 import { runAutoCapture } from "@/lib/nfl/runAutoCapture";
 import { runAutoSettle } from "@/lib/runAutoSettle";
 import { runInjuryWatch } from "@/lib/nfl/injuryWatch";
+import { runNbaInjuryWatch } from "@/lib/nba/injuryWatch";
 import { runNewsFetches } from "@/lib/nfl/newsFetch";
 import { runSteps } from "@/lib/schedulerSteps";
 
@@ -20,6 +21,7 @@ runSteps([
   ["capture", () => runAutoCapture("launchd")],
   ["settle", () => runAutoSettle("launchd")],
   ["injury-watch", () => runInjuryWatch("launchd")],
+  ["nba-injury-watch", () => runNbaInjuryWatch("launchd")],
   ["news-fetch", () => runNewsFetches("launchd")],
 ])
   .then((results) => {
