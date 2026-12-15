@@ -1,7 +1,8 @@
 import "server-only";
 import { prisma } from "@/lib/db/client";
 import { fetchMoneylines } from "@/lib/providers/live/theOddsApiTeams";
-import { fetchPlayerProps, oddsApiSupportsSport } from "@/lib/providers/live/theOddsApi";
+import { fetchPlayerProps, oddsApiSupportsSport, type FetchPropsResult } from "@/lib/providers/live/theOddsApi";
+import { fetchSportsGameOddsProps, sportsGameOddsSupportsSport } from "@/lib/providers/live/sportsGameOdds";
 import { hasKey } from "@/lib/providers/config";
 import { teamsMatch } from "@/lib/utils/teamName";
 import { isLeague, type League } from "@/lib/teamLeagues";
@@ -51,11 +52,20 @@ export async function captureClosingLines(opts?: {
   /** Restrict prop capture to these sports. */
   sports?: Sport[];
 }): Promise<CaptureSummary> {
-  if (!hasKey("ODDS_API_KEY")) {
-    return { ok: false, teamPicksUpdated: 0, propPicksUpdated: 0, creditsRemaining: null, error: "No ODDS_API_KEY set in .env" };
+  const hasOddsKey = hasKey("ODDS_API_KEY");
+  const hasSgoKey = hasKey("SPORTSGAMEODDS_API_KEY");
+  if (!hasOddsKey && !hasSgoKey) {
+    return {
+      ok: false,
+      teamPicksUpdated: 0,
+      propPicksUpdated: 0,
+      creditsRemaining: null,
+      error: "No ODDS_API_KEY or SPORTSGAMEODDS_API_KEY set in .env",
+    };
   }
   const [knownCredits, settings] = await Promise.all([getOddsCredits(), getSettings()]);
-  if (knownCredits != null && knownCredits.remaining <= settings.oddsCreditFloor) {
+  const oddsBlocked = knownCredits != null && knownCredits.remaining <= settings.oddsCreditFloor;
+  if (oddsBlocked && !hasSgoKey) {
     return {
       ok: false,
       teamPicksUpdated: 0,
@@ -65,12 +75,12 @@ export async function captureClosingLines(opts?: {
     };
   }
   const date = opts?.date ?? todaySlate();
-  const apiKey = process.env.ODDS_API_KEY!;
-  let creditsRemaining: number | null = null;
+  const apiKey = process.env.ODDS_API_KEY ?? "";
+  let creditsRemaining: number | null = knownCredits?.remaining ?? null;
 
   // ---- Team picks (moneyline) — cheap bulk fetch per league ----
   const teamPicks =
-    opts?.includeTeamPicks === false
+    opts?.includeTeamPicks === false || !hasOddsKey || oddsBlocked
       ? []
       : await prisma.teamPick.findMany({
           where: { date, status: "pending", isDemo: false },
@@ -122,19 +132,35 @@ export async function captureClosingLines(opts?: {
 
     for (const sport of sports) {
       const sportPicks = marketPicks.filter((p) => p.playerProp.sport === sport);
-      // Per game, buy only the markets of the picks being re-priced there; a
-      // game without one costs nothing. (NFL) Only that slate's games.
-      const closing = sportPicks.map((p) => p.playerProp);
-      const res = await withCreditKind("closing", () =>
-        fetchPlayerProps(apiKey, sport, {
-          maxEvents: opts?.maxEventsPerSport ?? 8,
-          propTypesForEvent: (e) => marketsForEvent(closing, e),
+      // Closing lines only need sportsbook consensus (never PrizePicks/Underdog
+      // lines), so prefer SportsGameOdds when configured to spend 0 Odds API credits.
+      let res: FetchPropsResult | null = null;
+      if (hasSgoKey && sportsGameOddsSupportsSport(sport)) {
+        const sgoRes = await fetchSportsGameOddsProps(process.env.SPORTSGAMEODDS_API_KEY!, sport, {
+          maxEvents: opts?.maxEventsPerSport ?? 12,
           eventFilter: opts?.eventFilter,
           ...(sport === "NFL" ? { slateDate: date, toSlate: toNflSlateDate } : {}),
-        }),
-      );
-      if (res.status.remaining != null) creditsRemaining = res.status.remaining;
-      await recordOddsCredits(res.status.remaining, res.status.used);
+        });
+        if (sgoRes.status.ok && sgoRes.props.length > 0) {
+          res = sgoRes;
+        }
+      }
+      if (!res) {
+        if (!hasOddsKey || oddsBlocked) continue;
+        // Per game, buy only the markets of the picks being re-priced there; a
+        // game without one costs nothing. (NFL) Only that slate's games.
+        const closing = sportPicks.map((p) => p.playerProp);
+        res = await withCreditKind("closing", () =>
+          fetchPlayerProps(apiKey, sport, {
+            maxEvents: opts?.maxEventsPerSport ?? 8,
+            propTypesForEvent: (e) => marketsForEvent(closing, e),
+            eventFilter: opts?.eventFilter,
+            ...(sport === "NFL" ? { slateDate: date, toSlate: toNflSlateDate } : {}),
+          }),
+        );
+        if (res.status.remaining != null) creditsRemaining = res.status.remaining;
+        await recordOddsCredits(res.status.remaining, res.status.used);
+      }
       await saveQuotes(res.quotes, new Date(), "closing");
       pricedGames.push(...res.pricedEvents);
       if (res.status.error) fetchError = res.status.error;

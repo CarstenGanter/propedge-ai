@@ -59,8 +59,8 @@ export function getProviderStatuses(): ProviderStatus[] {
       label: "SportsGameOdds API v2 ($0 Amateur)",
       configured: hasKey("SPORTSGAMEODDS_API_KEY"),
       detail: hasKey("SPORTSGAMEODDS_API_KEY")
-        ? "API key detected — 2,500 free event objects/mo (Pinnacle, Novig, ProphetX, PrizePicks, Underdog, Sleeper)."
-        : "Optional free key (SPORTSGAMEODDS_API_KEY) — 2,500 events/mo regardless of markets or books.",
+        ? "Connected — 2,500 free events/mo (7 US sportsbooks). Powers closing-line capture & fallback slates at 0 Odds API credits."
+        : "Optional free key (SPORTSGAMEODDS_API_KEY) — 2,500 events/mo for zero-credit closing lines & fallback slates.",
     },
     {
       key: "news",

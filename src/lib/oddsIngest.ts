@@ -43,6 +43,8 @@ export interface IngestOptions {
   gameIdResolver?: (homeTeam: string, awayTeam: string, commenceTime: string) => string | null;
   /** Optional event predicate so a caller can fetch specific matchups without spending credits on the rest. */
   eventFilter?: (event: { commence_time: string; home_team: string; away_team: string }) => boolean;
+  /** Override automatic provider routing ("auto" prefers The Odds API on NFL/NBA for PrizePicks+Underdog venue lines, falling back to SportsGameOdds when credits hit the floor). */
+  provider?: "auto" | "oddsapi" | "sportsgameodds";
 }
 
 /**
@@ -60,12 +62,27 @@ export async function ingestOddsPropsForSport(
 ): Promise<OddsIngestResult> {
   const options: IngestOptions = typeof opts === "number" ? { maxEvents: opts } : opts;
   const toSlate = options.toSlate ?? ((iso: string) => toSlateDate(new Date(iso)));
-  const useSgo = hasKey("SPORTSGAMEODDS_API_KEY") && sportsGameOddsSupportsSport(sport);
+  const hasSgo = hasKey("SPORTSGAMEODDS_API_KEY") && sportsGameOddsSupportsSport(sport);
+  const hasOdds = hasKey("ODDS_API_KEY");
+  const [credits, settings] = await Promise.all([getOddsCredits(), getSettings()]);
+  const oddsBlocked = credits != null && credits.remaining <= settings.oddsCreditFloor;
+
+  // NFL & NBA pick'em boards rely on live PrizePicks & Underdog venue lines from
+  // The Odds API (SportsGameOdds' free Amateur tier returns 7 US sportsbooks
+  // without DFS venues). So on NFL/NBA we use The Odds API while credits are
+  // above the floor, and automatically fall back to SportsGameOdds when Odds API
+  // is missing or hits the credit floor. On all other sports, prefer SportsGameOdds
+  // first to save 100% of Odds API credits.
+  const needsDfsVenues = sport === "NFL" || sport === "NBA";
+  const trySgoFirst =
+    options.provider === "sportsgameodds" ||
+    (options.provider !== "oddsapi" && hasSgo && (!needsDfsVenues || !hasOdds || oddsBlocked));
 
   let result: FetchPropsResult | null = null;
   let sourceLabel: "SportsGameOdds" | "The Odds API" = "The Odds API";
 
-  if (useSgo) {
+  const trySgo = async () => {
+    if (!hasSgo) return;
     const sgoResult = await fetchSportsGameOddsProps(process.env.SPORTSGAMEODDS_API_KEY!, sport, {
       maxEvents: options.maxEvents ?? 15,
       slateDate: options.slateDate,
@@ -77,43 +94,64 @@ export async function ingestOddsPropsForSport(
       result = sgoResult;
       sourceLabel = "SportsGameOdds";
     }
+  };
+
+  if (trySgoFirst) {
+    await trySgo();
+  }
+
+  if (!result && options.provider !== "sportsgameodds") {
+    if (!hasOdds) {
+      if (!trySgoFirst && hasSgo) await trySgo();
+      if (!result) {
+        return {
+          ok: false,
+          sport,
+          imported: 0,
+          events: 0,
+          creditsRemaining: null,
+          dates: [],
+          error: "No ODDS_API_KEY set in .env and SportsGameOdds returned no props",
+        };
+      }
+    } else if (oddsBlocked) {
+      if (!trySgoFirst && hasSgo) await trySgo();
+      if (!result) {
+        return {
+          ok: false,
+          sport,
+          imported: 0,
+          events: 0,
+          creditsRemaining: credits!.remaining,
+          dates: [],
+          error: `Blocked — Odds API credits (${credits!.remaining}) are at or below your ${settings.oddsCreditFloor}-credit floor.`,
+        };
+      }
+    } else {
+      result = await fetchPlayerProps(process.env.ODDS_API_KEY!, sport, {
+        maxEvents: options.maxEvents ?? 10,
+        slateDate: options.slateDate,
+        toSlate,
+        propTypes: options.propTypes,
+        eventFilter: options.eventFilter,
+      });
+      await recordOddsCredits(result.status.remaining, result.status.used);
+      if (result.props.length === 0 && !trySgoFirst && hasSgo) {
+        await trySgo();
+      }
+    }
   }
 
   if (!result) {
-    if (!hasKey("ODDS_API_KEY")) {
-      return {
-        ok: false,
-        sport,
-        imported: 0,
-        events: 0,
-        creditsRemaining: null,
-        dates: [],
-        error: useSgo
-          ? "SportsGameOdds returned no props and no ODDS_API_KEY fallback is set in .env"
-          : "No ODDS_API_KEY or SPORTSGAMEODDS_API_KEY set in .env",
-      };
-    }
-    const [credits, settings] = await Promise.all([getOddsCredits(), getSettings()]);
-    if (credits != null && credits.remaining <= settings.oddsCreditFloor) {
-      return {
-        ok: false,
-        sport,
-        imported: 0,
-        events: 0,
-        creditsRemaining: credits.remaining,
-        dates: [],
-        error: `Blocked — Odds API credits (${credits.remaining}) are at or below your ${settings.oddsCreditFloor}-credit floor.`,
-      };
-    }
-
-    result = await fetchPlayerProps(process.env.ODDS_API_KEY!, sport, {
-      maxEvents: options.maxEvents ?? 10,
-      slateDate: options.slateDate,
-      toSlate,
-      propTypes: options.propTypes,
-      eventFilter: options.eventFilter,
-    });
-    await recordOddsCredits(result.status.remaining, result.status.used);
+    return {
+      ok: false,
+      sport,
+      imported: 0,
+      events: 0,
+      creditsRemaining: credits?.remaining ?? null,
+      dates: [],
+      error: "No props returned from configured odds providers.",
+    };
   }
   // When these quotes were fetched: the odds store and any forecast logged from them are as of this time.
   const fetchedAtDate = new Date();
@@ -193,9 +231,10 @@ export async function ingestOddsPropsForSport(
     };
   };
   const byKey = new Map(rows.map((r) => [propKey(r), r]));
+  const pricedEvents = result.pricedEvents;
   // Odds API props store the home side as `team`.
   const priced = (s: (typeof stored)[number]) =>
-    result.pricedEvents.some((e) => teamsMatch(e.home, s.team) && teamsMatch(e.away, s.opponent));
+    pricedEvents.some((e) => teamsMatch(e.home, s.team) && teamsMatch(e.away, s.opponent));
   const plan = planIngest(
     stored.map((s) => ({ id: s.id, key: propKey(s), hasPick: s._count.picks > 0, priced: priced(s), withdrawn: s.status === "withdrawn" })),
     [...byKey.keys()],
