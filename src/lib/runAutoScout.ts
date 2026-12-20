@@ -1,4 +1,5 @@
 import "server-only";
+import { prisma } from "@/lib/db/client";
 import { cacheGet, cacheSet, releaseLock, tryAcquireLock } from "@/lib/providerCache";
 import { getNflSlate } from "@/lib/nfl/schedule";
 import { ingestNflSlate } from "@/lib/nfl/ingest";
@@ -120,13 +121,21 @@ export async function runAutoScout(
   }
 
   try {
-    const [nflGames, nbaGames, storedWaves] = await Promise.all([
+    const [nflGames, nbaGames, storedWaves, fetchedNbaRows] = await Promise.all([
       getNflSlate(nflDate).catch(() => []),
       getNbaSlate(nbaDate).catch(() => []),
       cacheGet<string[]>(WAVES_KEY(nbaDate), 36 * 60 * 60_000).catch(() => null),
+      prisma.playerProp.findMany({
+        where: { date: nbaDate, sport: "NBA", isDemo: false, gameId: { not: null } },
+        select: { gameId: true },
+        distinct: ["gameId"],
+      }),
     ]);
 
     const fetchedWaveKeys = new Set<string>(storedWaves?.value ?? []);
+    const fetchedNbaGameIds = new Set<string>(
+      fetchedNbaRows.map((r) => r.gameId).filter((id): id is string => Boolean(id)),
+    );
 
     const nflWindows: UpcomingGameWindow[] = nflGames
       .filter((g) => !g.completed)
@@ -138,8 +147,10 @@ export async function runAutoScout(
       }))
       .filter((g) => Number.isFinite(g.commenceMs));
 
+    // Only track NBA games that don't already have props imported today so an
+    // early afternoon wave never blocks the evening wave's newly-posted games.
     const nbaWindows: UpcomingGameWindow[] = nbaGames
-      .filter((g) => !g.completed)
+      .filter((g) => !g.completed && !fetchedNbaGameIds.has(g.eventId))
       .map((g): UpcomingGameWindow => ({
         sport: "NBA",
         eventId: g.eventId,
@@ -187,14 +198,15 @@ export async function runAutoScout(
     }
 
     if (nbaWave.shouldFetch) {
+      const unfetchedIds = nbaWindows.map((g) => g.eventId);
       if (dryRun) {
-        fetchNotes.push(`NBA dry-run would fetch (${nbaWave.reason})`);
+        fetchNotes.push(`NBA dry-run would fetch ${unfetchedIds.length} unfetched game(s) (${nbaWave.reason})`);
       } else {
-        const res = await ingestNbaSlate(nbaDate);
+        const res = await ingestNbaSlate(nbaDate, { selectedGameIds: unfetchedIds });
         if (res.ok && !res.skipped) {
           fetchedSports.push("NBA");
           fetchedWaveKeys.add(nbaWave.waveKey);
-          fetchNotes.push(`NBA fetched ${res.propsImported} props`);
+          fetchNotes.push(`NBA fetched ${res.propsImported} props across ${unfetchedIds.length} game(s)`);
         } else {
           fetchNotes.push(`NBA skipped: ${res.reason ?? res.error ?? "unknown"}`);
           if (res.estimate?.refetchBlocked) fetchedWaveKeys.add(nbaWave.waveKey);
