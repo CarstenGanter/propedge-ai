@@ -80,5 +80,17 @@ export function getProviderStatuses(): ProviderStatus[] {
       configured: hasKey("BALLDONTLIE_API_KEY"),
       detail: hasKey("BALLDONTLIE_API_KEY") ? "API key detected." : "Optional free key for richer NBA stats.",
     },
+    {
+      key: "autoscout",
+      label: "Auto-Scout Pixel & Email Alerts",
+      configured: hasKey("ALERT_NTFY_TOPIC") || (hasKey("ALERT_EMAIL_TO") && (hasKey("RESEND_API_KEY") || hasKey("SMTP_PASS"))),
+      detail: [
+        hasKey("ALERT_NTFY_TOPIC") ? "Pixel push (ntfy) active" : "Add ALERT_NTFY_TOPIC for free Pixel push",
+        hasKey("ALERT_EMAIL_TO") && (hasKey("RESEND_API_KEY") || hasKey("SMTP_PASS"))
+          ? "Email alerts active"
+          : "Optional: add SMTP_USER + SMTP_PASS (Gmail App Password) for email",
+        `Max stake cap: $${process.env.ALERT_MAX_STAKE || "5"}`,
+      ].join(" · "),
+    },
   ];
 }

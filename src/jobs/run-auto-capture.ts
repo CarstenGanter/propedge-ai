@@ -13,12 +13,14 @@ import { runAutoSettle } from "@/lib/runAutoSettle";
 import { runInjuryWatch } from "@/lib/nfl/injuryWatch";
 import { runNbaInjuryWatch } from "@/lib/nba/injuryWatch";
 import { runNewsFetches } from "@/lib/nfl/newsFetch";
+import { runAutoScout } from "@/lib/runAutoScout";
 import { runSteps } from "@/lib/schedulerSteps";
 
 // Capture first: it is time-critical (20-60 min before kickoff); settling can wait.
 // Each step runs on its own, so a failure in one never skips the others.
 runSteps([
   ["capture", () => runAutoCapture("launchd")],
+  ["auto-scout", async () => (await runAutoScout("launchd")).line],
   ["settle", () => runAutoSettle("launchd")],
   ["injury-watch", () => runInjuryWatch("launchd")],
   ["nba-injury-watch", () => runNbaInjuryWatch("launchd")],

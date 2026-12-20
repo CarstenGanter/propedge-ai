@@ -18,6 +18,8 @@
     "db:migrate:deploy": "npm run db:backup && prisma migrate deploy",
     "db:reset": "npm run db:backup && prisma migrate reset --force",
     "capture:auto": "node --conditions=react-server --env-file=.env --import tsx src/jobs/run-auto-capture.ts",
+    "scout:auto": "node --conditions=react-server --env-file=.env --import tsx src/jobs/run-auto-scout.ts",
+    "scout:test-alert": "node --conditions=react-server --env-file=.env --import tsx src/jobs/run-auto-scout.ts --test-alert",
     "spike:books": "node --conditions=react-server --env-file=.env --import tsx src/jobs/research/spikeOddsBooks.ts",
     "research:skill": "node --conditions=react-server --env-file=.env --import tsx src/jobs/research/scoreVsMarket.ts",
     "research:sigma-fit": "node --conditions=react-server --env-file=.env --import tsx src/jobs/research/fitConsensusSigma.ts",
