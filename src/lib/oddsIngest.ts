@@ -73,7 +73,7 @@ export async function ingestOddsPropsForSport(
   // above the floor, and automatically fall back to SportsGameOdds when Odds API
   // is missing or hits the credit floor. On all other sports, prefer SportsGameOdds
   // first to save 100% of Odds API credits.
-  const needsDfsVenues = sport === "NFL" || sport === "NBA";
+  const needsDfsVenues = sport === "NFL" || sport === "NBA" || sport === "NHL";
   const trySgoFirst =
     options.provider === "sportsgameodds" ||
     (options.provider !== "oddsapi" && hasSgo && (!needsDfsVenues || !hasOdds || oddsBlocked));

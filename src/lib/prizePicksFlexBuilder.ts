@@ -278,7 +278,7 @@ export interface BestFlexSlipSelection {
 export function selectBestFlexSlip(
   edges: CrossSportPrizePicksEdge[],
   targetLegs = 5,
-  opts?: { topMultiplier?: number | null },
+  opts?: { topMultiplier?: number | null; payoutTable?: Record<number, Record<number, number>> },
 ): BestFlexSlipSelection {
   const sorted = [...edges].sort(
     (a, b) =>

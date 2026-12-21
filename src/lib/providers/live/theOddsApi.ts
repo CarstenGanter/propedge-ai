@@ -312,9 +312,11 @@ export async function listEvents(
   return { status, events };
 }
 
-/** NFL and NBA name their 10 bookmakers (same 1-region cost, includes Underdog & PrizePicks); other sports use a region. */
+/** NFL, NBA, and NHL name their 10 bookmakers (same 1-region cost, includes Underdog & PrizePicks); other sports use a region. */
 export function oddsTargetFor(sportKey: string): OddsTarget {
-  return sportKey === "americanfootball_nfl" || sportKey === "basketball_nba"
+  return sportKey === "americanfootball_nfl" ||
+    sportKey === "basketball_nba" ||
+    sportKey === "icehockey_nhl"
     ? { bookmakers: PICKEM_PROP_BOOKMAKERS }
     : { regions: "us" };
 }

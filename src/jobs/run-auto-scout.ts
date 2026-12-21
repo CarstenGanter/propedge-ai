@@ -34,10 +34,18 @@ async function main() {
   if (res.fetchNotes.length > 0) console.log("Fetch notes:", res.fetchNotes.join(" | "));
   if (res.recommendation && dryRun) {
     console.log(
-      "Pool status:",
+      "PrizePicks pool:",
       res.recommendation.action,
       res.recommendation.reason,
       `(${res.recommendation.selection.candidates.length} candidate edges)`,
+    );
+  }
+  if (res.underdogRecommendation && dryRun) {
+    console.log(
+      "Underdog pool:",
+      res.underdogRecommendation.action,
+      res.underdogRecommendation.reason,
+      `(${res.underdogRecommendation.selection.candidates.length} candidate edges)`,
     );
   }
 }

@@ -7,8 +7,11 @@ import { todayNflSlate } from "@/lib/nfl/slate";
 import { getNbaSlate } from "@/lib/nba/schedule";
 import { ingestNbaSlate } from "@/lib/nba/ingest";
 import { todayNbaSlate } from "@/lib/nba/slate";
+import { getNhlSlate } from "@/lib/nhl/schedule";
+import { ingestNhlSlate } from "@/lib/nhl/ingest";
+import { todayNhlSlate } from "@/lib/nhl/slate";
 import { getNbaLineupShocks } from "@/lib/nba/lineupShockData";
-import { getTodayCrossSportFlexPool } from "@/lib/prizePicksToday";
+import { getTodayVenueFlexPool } from "@/lib/prizePicksToday";
 import { getBankrollRecords } from "@/lib/queries";
 import { canonicalLedger } from "@/lib/ledger";
 import { getSettings } from "@/lib/settings";
@@ -20,6 +23,7 @@ import {
   formatAutoScoutAlert,
   formatAutoScoutPassSummary,
   type AutoScoutRecommendation,
+  type ScoutSport,
   type ScoutWaveDecision,
   type UpcomingGameWindow,
 } from "./autoScoutPlan";
@@ -35,9 +39,11 @@ export interface AutoScoutRunSummary {
   dryRun: boolean;
   nflWave: ScoutWaveDecision;
   nbaWave: ScoutWaveDecision;
+  nhlWave: ScoutWaveDecision;
   fetchedSports: string[];
   fetchNotes: string[];
   recommendation: AutoScoutRecommendation | null;
+  underdogRecommendation: AutoScoutRecommendation | null;
   alertSent: boolean;
   alertSkippedReason?: string;
   delivery?: AlertDeliveryReport;
@@ -50,14 +56,16 @@ function configuredMaxStake(): number {
 }
 
 /**
- * Automated schedule-aware pick'em scout:
- *  1. Checks free ESPN NFL & NBA schedules (0 credits).
- *  2. ~25–65 min before a kickoff/tipoff wave, automatically fetches that slate
- *     once (respecting credit floor & refetch guards).
- *  3. Evaluates the Cross-Sport 5-Flex / 6-Flex pool with correlation filtering
- *     and Quarter-Kelly sizing capped at ALERT_MAX_STAKE ($5 default).
- *  4. Passes silently if no slip clears +3% EV; otherwise sends a tap-ready
- *     alert to Pixel (ntfy), Email (if configured), and macOS.
+ * Automated schedule-aware pick'em scout across NFL, NBA, and NHL:
+ *  1. Checks free ESPN NFL, NBA & NHL schedules (0 credits).
+ *  2. ~25–65 min before a wave starts, fetches ONLY unfetched games in that
+ *     sport (NHL pulls Shots on Goal ONLY = 1 credit/game), respecting credit
+ *     floor & refetch guards.
+ *  3. Evaluates BOTH PrizePicks (5/6-Flex) and Underdog (5/6-Flex Insured,
+ *     53.82% bar) with slip-level +3% EV and correlation filtering, capped at
+ *     ALERT_MAX_STAKE ($5 default).
+ *  4. Sends a tap-ready PLAY alert to Pixel whenever either venue clears +3% EV,
+ *     or one quiet low-priority PASS summary right after a wave fetch.
  */
 export async function runAutoScout(
   source = "manual",
@@ -68,26 +76,29 @@ export async function runAutoScout(
   const dryRun = Boolean(opts?.dryRun);
   const nflDate = todayNflSlate(now);
   const nbaDate = todayNbaSlate(now);
+  const nhlDate = todayNhlSlate(now);
 
-  // Skip cleanly if explicitly disabled.
+  const staticWave = (sport: ScoutSport, suffix: string, reason: string): ScoutWaveDecision => ({
+    sport,
+    waveKey: `${sport}:${suffix}`,
+    shouldFetch: false,
+    reason,
+    gamesInWave: 0,
+    minutesToFirstGame: null,
+  });
+
   if (process.env.AUTO_SCOUT_ENABLED === "false" && !dryRun) {
-    const emptyWave = (sport: "NFL" | "NBA"): ScoutWaveDecision => ({
-      sport,
-      waveKey: `${sport}:disabled`,
-      shouldFetch: false,
-      reason: "AUTO_SCOUT_ENABLED=false",
-      gamesInWave: 0,
-      minutesToFirstGame: null,
-    });
     return {
       ok: true,
       source,
       dryRun,
-      nflWave: emptyWave("NFL"),
-      nbaWave: emptyWave("NBA"),
+      nflWave: staticWave("NFL", "disabled", "AUTO_SCOUT_ENABLED=false"),
+      nbaWave: staticWave("NBA", "disabled", "AUTO_SCOUT_ENABLED=false"),
+      nhlWave: staticWave("NHL", "disabled", "AUTO_SCOUT_ENABLED=false"),
       fetchedSports: [],
       fetchNotes: ["disabled"],
       recommendation: null,
+      underdogRecommendation: null,
       alertSent: false,
       alertSkippedReason: "disabled",
       line: "[auto-scout] disabled via AUTO_SCOUT_ENABLED=false",
@@ -97,23 +108,17 @@ export async function runAutoScout(
   if (!dryRun) {
     const gotLock = await tryAcquireLock(LOCK_KEY, `auto-scout:${source}`, LOCK_TTL_MS);
     if (!gotLock) {
-      const busyWave = (sport: "NFL" | "NBA"): ScoutWaveDecision => ({
-        sport,
-        waveKey: `${sport}:busy`,
-        shouldFetch: false,
-        reason: "another auto-scout run is active",
-        gamesInWave: 0,
-        minutesToFirstGame: null,
-      });
       return {
         ok: true,
         source,
         dryRun,
-        nflWave: busyWave("NFL"),
-        nbaWave: busyWave("NBA"),
+        nflWave: staticWave("NFL", "busy", "another auto-scout run is active"),
+        nbaWave: staticWave("NBA", "busy", "another auto-scout run is active"),
+        nhlWave: staticWave("NHL", "busy", "another auto-scout run is active"),
         fetchedSports: [],
         fetchNotes: [],
         recommendation: null,
+        underdogRecommendation: null,
         alertSent: false,
         alertSkippedReason: "locked",
         line: "[auto-scout] skipped (already running)",
@@ -122,12 +127,18 @@ export async function runAutoScout(
   }
 
   try {
-    const [nflGames, nbaGames, storedWaves, fetchedNbaRows] = await Promise.all([
+    const [nflGames, nbaGames, nhlGames, storedWaves, fetchedNbaRows, fetchedNhlRows] = await Promise.all([
       getNflSlate(nflDate).catch(() => []),
       getNbaSlate(nbaDate).catch(() => []),
+      getNhlSlate(nhlDate).catch(() => []),
       cacheGet<string[]>(WAVES_KEY(nbaDate), 36 * 60 * 60_000).catch(() => null),
       prisma.playerProp.findMany({
         where: { date: nbaDate, sport: "NBA", isDemo: false, gameId: { not: null } },
+        select: { gameId: true },
+        distinct: ["gameId"],
+      }),
+      prisma.playerProp.findMany({
+        where: { date: nhlDate, sport: "NHL", isDemo: false, gameId: { not: null } },
         select: { gameId: true },
         distinct: ["gameId"],
       }),
@@ -136,6 +147,9 @@ export async function runAutoScout(
     const fetchedWaveKeys = new Set<string>(storedWaves?.value ?? []);
     const fetchedNbaGameIds = new Set<string>(
       fetchedNbaRows.map((r) => r.gameId).filter((id): id is string => Boolean(id)),
+    );
+    const fetchedNhlGameIds = new Set<string>(
+      fetchedNhlRows.map((r) => r.gameId).filter((id): id is string => Boolean(id)),
     );
 
     const nflWindows: UpcomingGameWindow[] = nflGames
@@ -148,8 +162,6 @@ export async function runAutoScout(
       }))
       .filter((g) => Number.isFinite(g.commenceMs));
 
-    // Only track NBA games that don't already have props imported today so an
-    // early afternoon wave never blocks the evening wave's newly-posted games.
     const nbaWindows: UpcomingGameWindow[] = nbaGames
       .filter((g) => !g.completed && !fetchedNbaGameIds.has(g.eventId))
       .map((g): UpcomingGameWindow => ({
@@ -157,6 +169,16 @@ export async function runAutoScout(
         eventId: g.eventId,
         label: `${g.away.abbr}@${g.home.abbr}`,
         commenceMs: Date.parse(g.tipoffISO),
+      }))
+      .filter((g) => Number.isFinite(g.commenceMs));
+
+    const nhlWindows: UpcomingGameWindow[] = nhlGames
+      .filter((g) => !g.completed && !fetchedNhlGameIds.has(g.eventId))
+      .map((g): UpcomingGameWindow => ({
+        sport: "NHL",
+        eventId: g.eventId,
+        label: `${g.away.abbr}@${g.home.abbr}`,
+        commenceMs: Date.parse(g.puckDropISO),
       }))
       .filter((g) => Number.isFinite(g.commenceMs));
 
@@ -171,6 +193,13 @@ export async function runAutoScout(
       sport: "NBA",
       slateDate: nbaDate,
       games: nbaWindows,
+      nowMs,
+      fetchedWaveKeys,
+    });
+    const nhlWave = decideSportWaveFetch({
+      sport: "NHL",
+      slateDate: nhlDate,
+      games: nhlWindows,
       nowMs,
       fetchedWaveKeys,
     });
@@ -192,7 +221,6 @@ export async function runAutoScout(
           fetchNotes.push(`NFL fetched ${res.propsImported} props`);
         } else {
           fetchNotes.push(`NFL skipped: ${res.reason ?? res.error ?? "unknown"}`);
-          // Mark wave seen if blocked by refetch guard so we don't retry every 15 min.
           if (res.estimate?.refetchBlocked) fetchedWaveKeys.add(nflWave.waveKey);
         }
       }
@@ -215,13 +243,33 @@ export async function runAutoScout(
       }
     }
 
+    if (nhlWave.shouldFetch) {
+      const unfetchedIds = nhlWindows.map((g) => g.eventId);
+      if (dryRun) {
+        fetchNotes.push(`NHL dry-run would fetch ${unfetchedIds.length} unfetched SOG game(s) (${nhlWave.reason})`);
+      } else {
+        const res = await ingestNhlSlate(nhlDate, { selectedGameIds: unfetchedIds });
+        if (res.ok && !res.skipped && res.propsImported > 0) {
+          fetchedSports.push("NHL");
+          fetchedWaveKeys.add(nhlWave.waveKey);
+          fetchNotes.push(`NHL SOG fetched ${res.propsImported} props`);
+        } else {
+          fetchNotes.push(`NHL skipped: ${res.reason ?? res.error ?? "no SOG props yet"}`);
+          if (res.refetchBlocked) fetchedWaveKeys.add(nhlWave.waveKey);
+        }
+      }
+    }
+
     if (!dryRun && fetchedWaveKeys.size > (storedWaves?.value.length ?? 0)) {
       await cacheSet(WAVES_KEY(nbaDate), [...fetchedWaveKeys]);
     }
 
-    // Evaluate current cross-sport Flex pool (0 credits — reads local DB).
-    const [pool, settings, bankrollRows, shocks] = await Promise.all([
-      getTodayCrossSportFlexPool(now),
+    // Evaluate BOTH PrizePicks and Underdog cross-sport pools (0 credits — reads local DB).
+    // minFlexValue: 1.0 keeps every strictly +EV leg above break-even so strong anchors
+    // pair cleanly with solid positive filler legs under the strict +3% net slip EV gate.
+    const [ppPool, udPool, settings, bankrollRows, shocks] = await Promise.all([
+      getTodayVenueFlexPool("prizepicks", { now, minFlexValue: 1.0 }),
+      getTodayVenueFlexPool("underdog", { now, minFlexValue: 1.0 }),
       getSettings(),
       getBankrollRecords(),
       getNbaLineupShocks({ date: nbaDate, games: nbaGames, now }).catch(() => []),
@@ -233,23 +281,31 @@ export async function runAutoScout(
     ).currentBankroll;
 
     const maxStake = configuredMaxStake();
-    const rec = evaluateAutoScoutSlip({
-      candidates: pool.selection.candidates,
+    const ppRec = evaluateAutoScoutSlip({
+      venue: "prizepicks",
+      candidates: ppPool.selection.candidates,
+      bankroll: realBankroll,
+      maxStake,
+    });
+    const udRec = evaluateAutoScoutSlip({
+      venue: "underdog",
+      candidates: udPool.selection.candidates,
       bankroll: realBankroll,
       maxStake,
     });
 
-    if (rec.action === "PASS") {
-      // Send a quiet low-priority summary ONLY right after a real scheduled wave
-      // fetch (so the user knows Auto-Scout ran without spamming every 15 min).
+    const playableRecs = [ppRec, udRec].filter((r) => r.action === "PLAY");
+
+    if (playableRecs.length === 0) {
       let passDelivery: AlertDeliveryReport | undefined;
       let passAlertSent = false;
       if (!dryRun && fetchedSports.length > 0) {
         const passMsg = formatAutoScoutPassSummary({
           fetchedSports,
           fetchNotes,
-          rec,
-          totalScannedProps: pool.totalScannedProps,
+          rec: ppRec,
+          underdogRec: udRec,
+          totalScannedProps: ppPool.totalScannedProps + udPool.totalScannedProps,
         });
         passDelivery = await sendAlert({
           title: passMsg.title,
@@ -266,35 +322,20 @@ export async function runAutoScout(
         dryRun,
         nflWave,
         nbaWave,
+        nhlWave,
         fetchedSports,
         fetchNotes,
-        recommendation: rec,
+        recommendation: ppRec,
+        underdogRecommendation: udRec,
         alertSent: passAlertSent,
-        alertSkippedReason: passAlertSent ? undefined : rec.reason,
+        alertSkippedReason: passAlertSent ? undefined : `PP: ${ppRec.reason} | UD: ${udRec.reason}`,
         delivery: passDelivery,
-        line: `[auto-scout] PASS — ${rec.reason}${passAlertSent ? " (quiet pass summary sent)" : ""} | NFL: ${nflWave.reason} | NBA: ${nbaWave.reason}`,
+        line: `[auto-scout] PASS — PP: ${ppRec.reason} | UD: ${udRec.reason}${passAlertSent ? " (quiet pass summary sent)" : ""} | NFL: ${nflWave.reason} | NBA: ${nbaWave.reason} | NHL: ${nhlWave.reason}`,
       };
     }
 
-    // Deduplicate alerts so we don't ping the same slip every 15 minutes.
     const alertedHit = await cacheGet<string[]>(ALERTED_KEY(nbaDate), 36 * 60 * 60_000);
-    const alerted = alertedHit?.value ?? [];
-    if (alerted.includes(rec.fingerprint)) {
-      return {
-        ok: true,
-        source,
-        dryRun,
-        nflWave,
-        nbaWave,
-        fetchedSports,
-        fetchNotes,
-        recommendation: rec,
-        alertSent: false,
-        alertSkippedReason: "slip already alerted today",
-        line: `[auto-scout] PLAY already alerted (${rec.reason})`,
-      };
-    }
-
+    const alerted = [...(alertedHit?.value ?? [])];
     const shockNotes = shocks
       .filter((s) => s.urgency === "hot" || s.urgency === "star_out")
       .slice(0, 3)
@@ -303,53 +344,58 @@ export async function runAutoScout(
           `${s.headline} — check ${s.beneficiaries.slice(0, 2).map((b) => b.playerName).join(", ") || `${s.awayAbbr}@${s.homeAbbr}`}`,
       );
 
-    const formatted = formatAutoScoutAlert({
-      rec,
-      shockNotes,
-      appUrl: process.env.PROPEDGE_APP_URL?.trim() || "http://localhost:3000/parlays",
-    });
+    let sentAny = false;
+    let lastDelivery: AlertDeliveryReport | undefined;
+    const sentLabels: string[] = [];
 
-    if (dryRun) {
-      return {
-        ok: true,
-        source,
-        dryRun,
-        nflWave,
-        nbaWave,
-        fetchedSports,
-        fetchNotes,
-        recommendation: rec,
-        alertSent: false,
-        alertSkippedReason: "dry-run",
-        line: `[auto-scout] DRY-RUN PLAY: ${formatted.title}`,
-      };
+    for (const rec of playableRecs) {
+      if (alerted.includes(rec.fingerprint)) continue;
+      const formatted = formatAutoScoutAlert({
+        rec,
+        shockNotes,
+        appUrl: process.env.PROPEDGE_APP_URL?.trim() || "http://localhost:3000/parlays",
+      });
+      if (dryRun) {
+        sentLabels.push(`DRY-RUN ${formatted.title}`);
+        continue;
+      }
+      const delivery = await sendAlert({
+        title: formatted.title,
+        body: formatted.body,
+        priority: 4,
+        tags: ["moneybag", "chart_with_upwards_trend"],
+        clickUrl: process.env.PROPEDGE_APP_URL?.trim() || "http://localhost:3000/parlays",
+      });
+      lastDelivery = delivery;
+      if (delivery.sentAny) {
+        sentAny = true;
+        alerted.push(rec.fingerprint);
+        sentLabels.push(rec.reason);
+      }
     }
 
-    const delivery = await sendAlert({
-      title: formatted.title,
-      body: formatted.body,
-      priority: 4,
-      tags: ["moneybag", "chart_with_upwards_trend"],
-      clickUrl: process.env.PROPEDGE_APP_URL?.trim() || "http://localhost:3000/parlays",
-    });
-
-    if (delivery.sentAny) {
-      await cacheSet(ALERTED_KEY(nbaDate), [...alerted, rec.fingerprint]);
+    if (!dryRun && sentAny) {
+      await cacheSet(ALERTED_KEY(nbaDate), alerted);
     }
 
-    const channelSummary = delivery.results.map((r) => `${r.channel}:${r.ok ? "ok" : r.detail}`).join(", ");
     return {
       ok: true,
       source,
       dryRun,
       nflWave,
       nbaWave,
+      nhlWave,
       fetchedSports,
       fetchNotes,
-      recommendation: rec,
-      alertSent: delivery.sentAny,
-      delivery,
-      line: `[auto-scout] ALERTED (${rec.reason}) via [${channelSummary || "no channels configured"}]`,
+      recommendation: ppRec,
+      underdogRecommendation: udRec,
+      alertSent: sentAny,
+      alertSkippedReason: sentAny ? undefined : dryRun ? "dry-run" : "slip(s) already alerted today",
+      delivery: lastDelivery,
+      line:
+        sentLabels.length > 0
+          ? `[auto-scout] ALERTED (${sentLabels.join(" | ")})`
+          : `[auto-scout] PLAY already alerted (PP: ${ppRec.reason} | UD: ${udRec.reason})`,
     };
   } finally {
     if (!dryRun) {

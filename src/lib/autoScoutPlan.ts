@@ -4,32 +4,38 @@ import type {
   FlexCorrelationNote,
 } from "@/lib/prizePicksFlexBuilder";
 import { detectFlexCorrelationWarnings, selectBestFlexSlip } from "@/lib/prizePicksFlexBuilder";
+import type { PickemVenue } from "@/lib/prizePicksScanner";
+import { UNDERDOG_FLEX_PAYOUTS } from "@/lib/analysis/pickemMath";
+import { PRIZEPICKS_FLEX_PAYOUTS } from "@/lib/settlement";
 
 /**
  * Pure Auto-Scout planner:
- *  - Groups today's upcoming games into kickoff/tipoff waves
+ *  - Groups today's upcoming NFL, NBA, and NHL games into kickoff/tipoff/puck-drop waves
  *  - Triggers an automatic slate fetch ONLY 25–65 min before a wave starts
- *    (when inactives/injury news are out, with plenty of time to tap Submit)
+ *    (when inactives/lineups are out, with plenty of time to tap Submit)
  *  - Never double-fetches the same wave
- *  - Filters negative-correlation same-team pairs before recommending a slip
+ *  - Evaluates BOTH PrizePicks (5/6-Flex) and Underdog (5/6-Flex Insured, 53.82% bar)
+ *    using slip-level +3% EV so strong anchors pair cleanly with strictly +EV filler legs
+ *  - Automatically strips negative-correlation same-team pairs before recommending
  *  - Computes Quarter-Kelly stake capped at the user's hard max ($5 default)
- *  - Produces a clean, tap-ready message for Pixel push / email
  */
 
 export const AUTO_SCOUT_MIN_LEAD_MIN = 25;
 export const AUTO_SCOUT_MAX_LEAD_MIN = 65;
 export const AUTO_SCOUT_MIN_SLIP_EV = 0.03; // Require at least +3% net Flex EV before pinging
 
+export type ScoutSport = "NFL" | "NBA" | "NHL";
+
 export interface UpcomingGameWindow {
-  sport: "NFL" | "NBA";
+  sport: ScoutSport;
   eventId: string;
   label: string;
   commenceMs: number;
 }
 
 export interface ScoutWaveDecision {
-  sport: "NFL" | "NBA";
-  /** Stable dedup key per sport + date + kickoff wave bucket (e.g. "NFL:2026-12-20:18"). */
+  sport: ScoutSport;
+  /** Stable dedup key per sport + date + start-hour wave bucket (e.g. "NHL:2026-12-20:00"). */
   waveKey: string;
   shouldFetch: boolean;
   reason: string;
@@ -42,7 +48,7 @@ export interface ScoutWaveDecision {
  * Pure & deterministic so it is exhaustively unit-tested and never wastes credits.
  */
 export function decideSportWaveFetch(input: {
-  sport: "NFL" | "NBA";
+  sport: ScoutSport;
   slateDate: string;
   games: UpcomingGameWindow[];
   nowMs: number;
@@ -63,8 +69,7 @@ export function decideSportWaveFetch(input: {
     };
   }
 
-  // Group games starting within 75 minutes of the earliest upcoming game as one "wave"
-  // (e.g. NFL 12:00 PM wave vs 3:05/3:25 PM wave vs 7:20 PM SNF; NBA afternoon vs evening).
+  // Group games starting within 75 minutes of the earliest upcoming game as one "wave".
   const firstMs = upcoming[0].commenceMs;
   const waveGames = upcoming.filter((g) => g.commenceMs - firstMs <= 75 * 60_000);
   const waveHourUtc = new Date(firstMs).getUTCHours();
@@ -128,8 +133,6 @@ export function computeCappedStake(input: {
   const minEv = input.minEv ?? AUTO_SCOUT_MIN_SLIP_EV;
   if (!(input.ev >= minEv) || !(input.quarterKellyFraction > 0)) return 0;
   const maxStake = Math.max(1, input.maxStake);
-  // If real bankroll has dipped below $20, still size gently off at least a $25 floor
-  // while strictly obeying `maxStake` (e.g. $5 cap).
   const effectiveBankroll = Math.max(25, input.bankroll);
   const raw = effectiveBankroll * input.quarterKellyFraction;
   const clamped = Math.min(maxStake, Math.max(1, raw));
@@ -138,6 +141,7 @@ export function computeCappedStake(input: {
 }
 
 export interface AutoScoutRecommendation {
+  venue: PickemVenue;
   action: "PLAY" | "PASS";
   reason: string;
   selection: BestFlexSlipSelection;
@@ -148,22 +152,25 @@ export interface AutoScoutRecommendation {
 }
 
 /**
- * Choose the cleanest 6-Flex or 5-Flex slip from today's cross-sport pool,
- * automatically stripping same-team negative-correlation traps when possible,
- * and decide PLAY vs PASS.
+ * Choose the cleanest 6-Flex or 5-Flex slip for a venue (PrizePicks or Underdog)
+ * from today's cross-sport pool, automatically stripping same-team negative
+ * correlation traps when possible, and decide PLAY vs PASS.
  */
 export function evaluateAutoScoutSlip(input: {
+  venue?: PickemVenue;
   candidates: CrossSportPrizePicksEdge[];
   bankroll: number;
   maxStake: number;
   minEv?: number;
 }): AutoScoutRecommendation {
+  const venue: PickemVenue = input.venue ?? "prizepicks";
+  const payoutTable = venue === "underdog" ? UNDERDOG_FLEX_PAYOUTS : PRIZEPICKS_FLEX_PAYOUTS;
   const minEv = input.minEv ?? AUTO_SCOUT_MIN_SLIP_EV;
 
   // Try 6-Flex and 5-Flex and keep the higher-EV clean slip.
   const evaluateSize = (size: 5 | 6): { sel: BestFlexSlipSelection; notes: FlexCorrelationNote[] } => {
     let pool = [...input.candidates];
-    let sel = selectBestFlexSlip(pool, size);
+    let sel = selectBestFlexSlip(pool, size, { payoutTable });
     let notes = detectFlexCorrelationWarnings(sel.selected);
 
     // If a negative-correlation pair appears, drop the weaker leg of the pair once and re-select.
@@ -177,7 +184,7 @@ export function evaluateAutoScoutSlip(input: {
       const filtered = pool.filter((e) => e.propId !== drop.propId);
       if (filtered.length < size) break;
       pool = filtered;
-      sel = selectBestFlexSlip(pool, size);
+      sel = selectBestFlexSlip(pool, size, { payoutTable });
       notes = detectFlexCorrelationWarnings(sel.selected);
     }
     return { sel, notes };
@@ -211,13 +218,16 @@ export function evaluateAutoScoutSlip(input: {
   const ev = sel.economics?.ev ?? -1;
   const hasNegativeCorr = notes.some((n) => n.kind === "negative");
 
-  const fingerprint = sel.selected
-    .map((e) => `${e.propId}:${e.direction}:${e.prizePicksLine}`)
-    .sort()
-    .join("|");
+  const fingerprint =
+    `${venue}|` +
+    sel.selected
+      .map((e) => `${e.propId}:${e.direction}:${e.prizePicksLine}`)
+      .sort()
+      .join("|");
 
   if (!sel.ready || !sel.economics) {
     return {
+      venue,
       action: "PASS",
       reason: `Only ${sel.selected.length} qualifying leg(s) (need 5+ across 2+ teams)`,
       selection: sel,
@@ -229,6 +239,7 @@ export function evaluateAutoScoutSlip(input: {
 
   if (ev < minEv) {
     return {
+      venue,
       action: "PASS",
       reason: `Best ${sel.selected.length}-Flex EV is ${(ev * 100).toFixed(1)}% (below +${(minEv * 100).toFixed(0)}% minimum bar)`,
       selection: sel,
@@ -240,6 +251,7 @@ export function evaluateAutoScoutSlip(input: {
 
   if (hasNegativeCorr) {
     return {
+      venue,
       action: "PASS",
       reason: `Best ${sel.selected.length}-Flex still has an unavoidable same-team negative correlation`,
       selection: sel,
@@ -259,6 +271,7 @@ export function evaluateAutoScoutSlip(input: {
 
   if (stake <= 0) {
     return {
+      venue,
       action: "PASS",
       reason: `Quarter-Kelly stake is $0`,
       selection: sel,
@@ -269,8 +282,9 @@ export function evaluateAutoScoutSlip(input: {
   }
 
   return {
+    venue,
     action: "PLAY",
-    reason: `${sel.selected.length}-Flex +${(ev * 100).toFixed(1)}% EV (recommended $${stake.toFixed(2)})`,
+    reason: `${venue === "underdog" ? "Underdog" : "PrizePicks"} ${sel.selected.length}-Flex +${(ev * 100).toFixed(1)}% EV (recommended $${stake.toFixed(2)})`,
     selection: sel,
     correlationNotes: notes,
     stake,
@@ -288,16 +302,28 @@ export function formatAutoScoutAlert(input: {
   const econ = rec.selection.economics!;
   const legsCount = rec.selection.selected.length;
   const evPct = (econ.ev * 100).toFixed(1);
-  const title = `PropEdge ${legsCount}-Flex +${evPct}% EV — Stake $${rec.stake.toFixed(2)}`;
+  const venueName = rec.venue === "underdog" ? "Underdog" : "PrizePicks";
+  const venueHeader =
+    rec.venue === "underdog"
+      ? `UNDERDOG ${legsCount}-PICK FLEX INSURED (Recommended: $${rec.stake.toFixed(2)})`
+      : `PRIZEPICKS ${legsCount}-PICK FLEX (Recommended: $${rec.stake.toFixed(2)})`;
+  const title = `PropEdge ${venueName} ${legsCount}-Flex +${evPct}% EV — Stake $${rec.stake.toFixed(2)}`;
 
   const lines: string[] = [
-    `PRIZEPICKS ${legsCount}-PICK FLEX (Recommended: $${rec.stake.toFixed(2)})`,
+    venueHeader,
     `EV: +${evPct}% | Any Cash: ${(econ.pAnyCash * 100).toFixed(0)}% | Sweep: ${(econ.pFullHit * 100).toFixed(1)}%`,
     "",
   ];
 
   rec.selection.selected.forEach((leg, i) => {
-    const dir = leg.direction === "OVER" ? "MORE" : "LESS";
+    const dir =
+      rec.venue === "underdog"
+        ? leg.direction === "OVER"
+          ? "HIGHER"
+          : "LOWER"
+        : leg.direction === "OVER"
+          ? "MORE"
+          : "LESS";
     const prob = (leg.prob * 100).toFixed(1);
     const tag = leg.source === "EXACT_LINE" ? "exact" : "curve";
     lines.push(
@@ -318,7 +344,11 @@ export function formatAutoScoutAlert(input: {
   }
 
   lines.push("");
-  lines.push("Before submitting: confirm standard lines (no Goblins) & full multiplier.");
+  if (rec.venue === "underdog") {
+    lines.push("Before submitting on Underdog: confirm all legs are standard 1.0x (full 25x 6-Flex / 10x 5-Flex payout).");
+  } else {
+    lines.push("Before submitting on PrizePicks: confirm standard lines (no Goblins) & full multiplier.");
+  }
   if (input.appUrl) lines.push(`Open PropEdge: ${input.appUrl}`);
 
   return { title, body: lines.join("\n") };
@@ -329,21 +359,29 @@ export function formatAutoScoutPassSummary(input: {
   fetchedSports: string[];
   fetchNotes: string[];
   rec: AutoScoutRecommendation;
+  underdogRec?: AutoScoutRecommendation | null;
   totalScannedProps: number;
 }): { title: string; body: string } {
   const sportLabel = input.fetchedSports.join(" + ") || "Slate";
-  const top = input.rec.selection.candidates.slice(0, 3);
-  const topLine =
-    top.length > 0
-      ? `Top edges: ${top.map((e) => `${e.playerName} ${e.propType} (${(e.prob * 100).toFixed(1)}%)`).join(", ")}`
-      : "No props cleared the +EV bar.";
+  const topPp = input.rec.selection.candidates.slice(0, 2);
+  const topUd = input.underdogRec?.selection.candidates.slice(0, 2) ?? [];
+  const ppLine =
+    topPp.length > 0
+      ? `PrizePicks top: ${topPp.map((e) => `${e.playerName} ${e.propType} (${(e.prob * 100).toFixed(1)}%)`).join(", ")}`
+      : "PrizePicks: 0 legs above 54.25% break-even.";
+  const udLine =
+    topUd.length > 0
+      ? `Underdog top: ${topUd.map((e) => `${e.playerName} ${e.propType} (${(e.prob * 100).toFixed(1)}%)`).join(", ")}`
+      : "Underdog: 0 legs above 53.82% break-even.";
 
   return {
     title: `PropEdge Auto-Scout: PASS (${sportLabel})`,
     body: [
       `${input.fetchNotes.join(" · ") || `Scanned ${input.totalScannedProps} props`}`,
-      `Verdict: PASS — ${input.rec.reason}`,
-      topLine,
+      `PrizePicks: ${input.rec.reason}`,
+      ...(input.underdogRec ? [`Underdog: ${input.underdogRec.reason}`] : []),
+      ppLine,
+      ...(input.underdogRec ? [udLine] : []),
     ].join("\n"),
   };
 }

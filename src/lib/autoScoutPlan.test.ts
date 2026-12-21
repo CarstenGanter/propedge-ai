@@ -162,4 +162,36 @@ describe("Auto-Scout Stake Cap, Negative-Correlation Filter & Alert Formatting",
     expect(rec.selection.selected.map((e) => e.playerName)).not.toContain("Jaylen Brown");
     expect(rec.selection.selected.map((e) => e.playerName)).toContain("Ja'Marr Chase");
   });
+
+  it("evaluates Underdog 6-Flex (53.82% bar) with cross-sport NHL Shots on Goal + NBA + NFL filler legs", () => {
+    const udPool: CrossSportPrizePicksEdge[] = [
+      makeEdge({ propId: "u1", playerName: "Connor McDavid", sport: "NHL", propType: "Shots on Goal", team: "EDM", opponent: "CGY", playerTeamId: "EDM", prob: 0.575, venue: "underdog" }),
+      makeEdge({ propId: "u2", playerName: "Auston Matthews", sport: "NHL", propType: "Shots on Goal", team: "TOR", opponent: "MTL", playerTeamId: "TOR", prob: 0.568, venue: "underdog" }),
+      makeEdge({ propId: "u3", playerName: "Jayson Tatum", sport: "NBA", propType: "Points", team: "BOS", opponent: "NYK", playerTeamId: "BOS", prob: 0.546, venue: "underdog" }),
+      makeEdge({ propId: "u4", playerName: "Nikola Jokic", sport: "NBA", propType: "Rebounds", team: "DEN", opponent: "LAL", playerTeamId: "DEN", prob: 0.545, venue: "underdog" }),
+      makeEdge({ propId: "u5", playerName: "Bijan Robinson", sport: "NFL", propType: "Rushing Yards", team: "ATL", opponent: "WSH", playerTeamId: "ATL", prob: 0.544, venue: "underdog" }),
+      makeEdge({ propId: "u6", playerName: "Ja'Marr Chase", sport: "NFL", propType: "Receiving Yards", team: "CIN", opponent: "CAR", playerTeamId: "CIN", prob: 0.542, venue: "underdog" }),
+    ];
+
+    // Even with 4 filler legs between 54.2%–54.6% (below old 55.34% per-leg bar!),
+    // Underdog 6-Flex clears +3% total EV easily thanks to the 53.82% break-even bar.
+    const rec = evaluateAutoScoutSlip({
+      venue: "underdog",
+      candidates: udPool,
+      bankroll: 100,
+      maxStake: 5,
+    });
+    expect(rec.venue).toBe("underdog");
+    expect(rec.action).toBe("PLAY");
+    expect(rec.selection.selected).toHaveLength(6);
+    expect(rec.selection.economics!.ev).toBeGreaterThan(0.03);
+    expect(rec.stake).toBeGreaterThanOrEqual(1);
+    expect(rec.stake).toBeLessThanOrEqual(5);
+
+    const msg = formatAutoScoutAlert({ rec, appUrl: "http://localhost:3000/parlays" });
+    expect(msg.title).toContain("Underdog 6-Flex");
+    expect(msg.body).toContain("HIGHER");
+    expect(msg.body).toContain("Connor McDavid (NHL)");
+    expect(msg.body).toContain("standard 1.0x");
+  });
 });
