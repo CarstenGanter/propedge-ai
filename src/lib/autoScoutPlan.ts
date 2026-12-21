@@ -323,3 +323,27 @@ export function formatAutoScoutAlert(input: {
 
   return { title, body: lines.join("\n") };
 }
+
+/** Format a quiet 1-line PASS summary sent once right after Auto-Scout fetches a wave. */
+export function formatAutoScoutPassSummary(input: {
+  fetchedSports: string[];
+  fetchNotes: string[];
+  rec: AutoScoutRecommendation;
+  totalScannedProps: number;
+}): { title: string; body: string } {
+  const sportLabel = input.fetchedSports.join(" + ") || "Slate";
+  const top = input.rec.selection.candidates.slice(0, 3);
+  const topLine =
+    top.length > 0
+      ? `Top edges: ${top.map((e) => `${e.playerName} ${e.propType} (${(e.prob * 100).toFixed(1)}%)`).join(", ")}`
+      : "No props cleared the +EV bar.";
+
+  return {
+    title: `PropEdge Auto-Scout: PASS (${sportLabel})`,
+    body: [
+      `${input.fetchNotes.join(" · ") || `Scanned ${input.totalScannedProps} props`}`,
+      `Verdict: PASS — ${input.rec.reason}`,
+      topLine,
+    ].join("\n"),
+  };
+}

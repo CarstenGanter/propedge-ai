@@ -18,6 +18,7 @@ import {
   decideSportWaveFetch,
   evaluateAutoScoutSlip,
   formatAutoScoutAlert,
+  formatAutoScoutPassSummary,
   type AutoScoutRecommendation,
   type ScoutWaveDecision,
   type UpcomingGameWindow,
@@ -239,6 +240,26 @@ export async function runAutoScout(
     });
 
     if (rec.action === "PASS") {
+      // Send a quiet low-priority summary ONLY right after a real scheduled wave
+      // fetch (so the user knows Auto-Scout ran without spamming every 15 min).
+      let passDelivery: AlertDeliveryReport | undefined;
+      let passAlertSent = false;
+      if (!dryRun && fetchedSports.length > 0) {
+        const passMsg = formatAutoScoutPassSummary({
+          fetchedSports,
+          fetchNotes,
+          rec,
+          totalScannedProps: pool.totalScannedProps,
+        });
+        passDelivery = await sendAlert({
+          title: passMsg.title,
+          body: passMsg.body,
+          priority: 2,
+          tags: ["white_check_mark"],
+        });
+        passAlertSent = passDelivery.sentAny;
+      }
+
       return {
         ok: true,
         source,
@@ -248,9 +269,10 @@ export async function runAutoScout(
         fetchedSports,
         fetchNotes,
         recommendation: rec,
-        alertSent: false,
-        alertSkippedReason: rec.reason,
-        line: `[auto-scout] PASS — ${rec.reason} | NFL: ${nflWave.reason} | NBA: ${nbaWave.reason}`,
+        alertSent: passAlertSent,
+        alertSkippedReason: passAlertSent ? undefined : rec.reason,
+        delivery: passDelivery,
+        line: `[auto-scout] PASS — ${rec.reason}${passAlertSent ? " (quiet pass summary sent)" : ""} | NFL: ${nflWave.reason} | NBA: ${nbaWave.reason}`,
       };
     }
 

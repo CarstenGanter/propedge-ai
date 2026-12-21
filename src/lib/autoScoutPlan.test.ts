@@ -4,6 +4,7 @@ import {
   decideSportWaveFetch,
   evaluateAutoScoutSlip,
   formatAutoScoutAlert,
+  formatAutoScoutPassSummary,
   type UpcomingGameWindow,
 } from "./autoScoutPlan";
 import type { CrossSportPrizePicksEdge } from "./prizePicksFlexBuilder";
@@ -105,6 +106,15 @@ describe("Auto-Scout Stake Cap, Negative-Correlation Filter & Alert Formatting",
     });
     expect(tooFew.action).toBe("PASS");
     expect(tooFew.stake).toBe(0);
+
+    const passMsg = formatAutoScoutPassSummary({
+      fetchedSports: ["NBA"],
+      fetchNotes: ["NBA fetched 180 props across 6 game(s)"],
+      rec: tooFew,
+      totalScannedProps: 180,
+    });
+    expect(passMsg.title).toContain("PASS (NBA)");
+    expect(passMsg.body).toContain("Player 1");
 
     const sharpFive: CrossSportPrizePicksEdge[] = [
       makeEdge({ propId: "1", playerName: "Jayson Tatum", team: "BOS", opponent: "NYK", playerTeamId: "BOS", prob: 0.58 }),
