@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { backupConfiguredDatabase, backupDatabase, backupFileName, backupsToKeep, backupTime, copyOffsite, pruneBackups, resolveDbPath, secretValues } from "./backup";
+import { backupConfiguredDatabase, backupDatabase, backupFileName, backupIfDue, backupsToKeep, backupTime, copyOffsite, pruneBackups, resolveDbPath, secretValues } from "./backup";
 
 describe("resolveDbPath", () => {
   it("resolves a relative SQLite URL against the schema folder, as Prisma does", () => {
@@ -55,6 +55,7 @@ describe("backupDatabase", () => {
     const bad = path.join(dir, "bad.db");
     writeFileSync(bad, "not a database");
     expect(() => backupDatabase(bad, path.join(dir, "backups"))).toThrow();
+    expect(readdirSync(path.join(dir, "backups"))).toEqual([]);
   });
 });
 
@@ -97,6 +98,42 @@ describe("backupConfiguredDatabase", () => {
 
   it("throws without DATABASE_URL", () => {
     expect(() => backupConfiguredDatabase({}, "/nowhere")).toThrow(/DATABASE_URL/);
+  });
+});
+
+describe("backupIfDue", () => {
+  const project = () => {
+    const root = mkdtempSync(path.join(tmpdir(), "project-"));
+    mkdirSync(path.join(root, "prisma", "backups"), { recursive: true });
+    const d = new DatabaseSync(path.join(root, "prisma", "dev.db"));
+    d.exec(`CREATE TABLE "OddsQuote" (id TEXT)`);
+    d.close();
+    return { root, dir: path.join(root, "prisma", "backups"), env: { DATABASE_URL: "file:./dev.db" } };
+  };
+  const hoursAgo = (h: number) => backupFileName("dev.db", new Date(Date.now() - h * 3_600_000));
+
+  it("backs up when there is none, then waits a day whoever took the last one", () => {
+    const { root, dir, env } = project();
+    expect(backupIfDue(env, root)).toMatch(/backup: dev-\d{8}-\d{6}Z\.db \(.*integrity ok\)$/);
+    expect(backupIfDue(env, root)).toContain("skip");
+    expect(readdirSync(dir)).toHaveLength(1);
+  });
+
+  it("goes by the newest backup of this database only", () => {
+    const { root, dir, env } = project();
+    writeFileSync(path.join(dir, hoursAgo(25)), "x");
+    writeFileSync(path.join(dir, hoursAgo(1).replace("dev-", "other-")), "x");
+    writeFileSync(path.join(dir, `${hoursAgo(1)}.partial`), "x");
+    expect(backupIfDue(env, root)).toContain("integrity ok");
+    expect(readdirSync(dir)).toHaveLength(4);
+  });
+
+  it("throws when the backup fails, leaving the next run to try again", () => {
+    const { root, dir, env } = project();
+    writeFileSync(path.join(root, "prisma", "dev.db"), "not a database");
+    expect(() => backupIfDue(env, root)).toThrow();
+    expect(() => backupIfDue(env, root)).toThrow();
+    expect(readdirSync(dir)).toEqual([]);
   });
 });
 

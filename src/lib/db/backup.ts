@@ -1,10 +1,10 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 /**
  * Timestamped backups of the SQLite database, taken before every migration
- * (npm run db:backup, db:migrate, db:reset). The odds history in it cannot be
+ * (npm run db:backup, db:migrate, db:reset) and daily by the scheduler. The odds history in it cannot be
  * downloaded again.
  *
  * `VACUUM INTO` writes a consistent snapshot even while a scheduler is writing
@@ -38,14 +38,27 @@ export function backupDatabase(dbPath: string, outDir: string, now = new Date())
   const out = path.join(outDir, backupFileName(dbPath, now));
   if (existsSync(out)) throw new Error(`backup already exists: ${out}`);
 
-  const src = new DatabaseSync(dbPath, { readOnly: true });
+  // Written under another name until it passes its check, so a failed copy never counts as the newest backup.
+  const partial = `${out}.partial`;
   try {
-    src.exec(`VACUUM INTO '${out.replace(/'/g, "''")}'`);
-  } finally {
-    src.close();
+    const src = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      src.exec(`VACUUM INTO '${partial.replace(/'/g, "''")}'`);
+    } finally {
+      src.close();
+    }
+    const rows = checkedRowCounts(partial);
+    renameSync(partial, out);
+    return { path: out, bytes: statSync(out).size, rows };
+  } catch (e) {
+    rmSync(partial, { force: true });
+    throw e;
   }
+}
 
-  const copy = new DatabaseSync(out, { readOnly: true });
+/** Row count of every table in a backup; throws if it fails its integrity check. */
+function checkedRowCounts(file: string): Record<string, number> {
+  const copy = new DatabaseSync(file, { readOnly: true });
   try {
     const check = copy.prepare("PRAGMA integrity_check").get() as { integrity_check: string };
     if (check.integrity_check !== "ok") throw new Error(`backup failed its integrity check: ${check.integrity_check}`);
@@ -54,7 +67,7 @@ export function backupDatabase(dbPath: string, outDir: string, now = new Date())
     for (const { name } of tables) {
       rows[name] = (copy.prepare(`SELECT COUNT(*) AS n FROM "${name.replace(/"/g, '""')}"`).get() as { n: number }).n;
     }
-    return { path: out, bytes: statSync(out).size, rows };
+    return rows;
   } finally {
     copy.close();
   }
@@ -124,6 +137,32 @@ export function backupConfiguredDatabase(env: Record<string, string | undefined>
     }
   }
   return { backup, offsite, pruned };
+}
+
+/** How old the newest local backup may get before the scheduler takes another. */
+export const BACKUP_EVERY_MS = 24 * 60 * 60_000;
+
+/**
+ * Scheduler step: back up when the newest local backup is a day old. Manual
+ * and pre-migration backups count too, so it only fills the gaps (none was
+ * taken from 2026-12-16 to 12-22). Returns one log line; throws when the
+ * local backup fails.
+ */
+export function backupIfDue(env: Record<string, string | undefined> = process.env, cwd: string = process.cwd(), now = new Date()): string {
+  const dir = path.join(cwd, "prisma", "backups");
+  const dbPath = resolveDbPath(env.DATABASE_URL ?? "", path.join(cwd, "prisma"));
+  const base = path.basename(dbPath, path.extname(dbPath));
+  const newest = existsSync(dir) ? Math.max(...readdirSync(dir).map((n) => backupTime(n, base)?.getTime() ?? -Infinity)) : -Infinity;
+  const stamp = `[${now.toISOString()}] backup`;
+  if (now.getTime() - newest < BACKUP_EVERY_MS) return `${stamp}: skip — last one ${Math.floor((now.getTime() - newest) / 3_600_000)}h ago`;
+
+  const { backup, offsite } = backupConfiguredDatabase(env, cwd);
+  const copied = !offsite
+    ? ""
+    : "copied" in offsite
+      ? ", copied off-machine"
+      : `, NOT copied off-machine: ${"refused" in offsite ? offsite.refused : offsite.failed}`;
+  return `${stamp}: ${path.basename(backup.path)} (${(backup.bytes / 1e6).toFixed(1)} MB, integrity ok)${copied}`;
 }
 
 /** Retention (decided 2026-10-21): the newest 10 backups, plus the newest of each of the last 8 weeks. */

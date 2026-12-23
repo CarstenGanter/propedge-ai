@@ -2,7 +2,7 @@
  * Scheduled closing-line capture, run by launchd every 15 minutes on game days
  * (see scripts/install-auto-capture.sh) so it works even with the app closed.
  * It also settles finished picks and logs injury-report status changes (both
- * free, ESPN). The logic lives in runAutoCapture, runAutoSettle and
+ * free, ESPN), and backs the database up once a day. The logic lives in runAutoCapture, runAutoSettle and
  * runInjuryWatch, shared with the in-app scheduler.
  *
  *   npm run capture:auto
@@ -15,6 +15,7 @@ import { runNbaInjuryWatch } from "@/lib/nba/injuryWatch";
 import { runNewsFetches } from "@/lib/nfl/newsFetch";
 import { runAutoScout } from "@/lib/runAutoScout";
 import { runSteps } from "@/lib/schedulerSteps";
+import { backupIfDue } from "@/lib/db/backup";
 
 // Capture first: it is time-critical (20-60 min before kickoff); settling can wait.
 // Each step runs on its own, so a failure in one never skips the others.
@@ -25,6 +26,7 @@ runSteps([
   ["injury-watch", () => runInjuryWatch("launchd")],
   ["nba-injury-watch", () => runNbaInjuryWatch("launchd")],
   ["news-fetch", () => runNewsFetches("launchd")],
+  ["backup", async () => backupIfDue()],
 ])
   .then((results) => {
     for (const r of results) (r.ok ? console.log : console.error)(r.line);
