@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PRIZEPICKS_FIVE_FLEX_BAR, PRIZEPICKS_LEG_BAR, valueVerdict } from "@/lib/analysis/pickemMath";
-import type { PrizePicksEdge } from "@/lib/prizePicksScanner";
+import { EDGE_SOURCE_LABEL, type PrizePicksEdge } from "@/lib/prizePicksScanner";
 import { cn } from "@/lib/utils/cn";
 
 /**
@@ -121,7 +121,7 @@ export function PrizePicksScannerCard({
                             : "bg-warning/15 text-warning",
                         )}
                       >
-                        {edge.source === "EXACT_LINE" ? "3-Book Exact" : "Curve"}
+                        {EDGE_SOURCE_LABEL[edge.source]}
                       </span>
                       {isWholePush && (
                         <span

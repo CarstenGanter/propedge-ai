@@ -1,10 +1,9 @@
 import { parseSnapshot } from "@/lib/marketSnapshot";
-import { scanPrizePicksEdges } from "@/lib/prizePicksScanner";
+import { EDGE_SOURCE_LABEL, scanPrizePicksEdges, type EdgeSource } from "@/lib/prizePicksScanner";
 import { PRIZEPICKS_FIVE_FLEX_BAR } from "@/lib/analysis/pickemMath";
 import { prizePicksFlexSlipEV } from "@/lib/prizePicksFlexBuilder";
 import { wilsonInterval } from "@/lib/analytics";
 import { settleProp } from "@/lib/settlement";
-import type { LineReadSource } from "@/lib/analysis/marketConsensus";
 
 export interface HistoricalPrizePicksPropRow {
   id: string;
@@ -36,7 +35,7 @@ export interface GradedScannerEdge {
   booksLine: number;
   prob: number;
   flexValue: number;
-  source: LineReadSource;
+  source: EdgeSource;
   actualResult: number | null;
   grade: ScannerGrade;
   placedReal: boolean;
@@ -187,7 +186,7 @@ export function buildPrizePicksScorecard(rows: HistoricalPrizePicksPropRow[]): P
     barPercent: PRIZEPICKS_FIVE_FLEX_BAR * 100,
     overall: summarizeBucket("All Scanner Edges", edges),
     bySport: groupBy(edges, (r) => r.sport),
-    bySource: groupBy(edges, (r) => (r.source === "EXACT_LINE" ? "3-Book Exact" : "Curve")),
+    bySource: groupBy(edges, (r) => EDGE_SOURCE_LABEL[r.source]),
     byPropType: groupBy(edges, (r) => r.propType),
     byPlacement: groupBy(edges, (r) => (r.placedReal ? "Placed real" : "Passed / unbet")),
     recent: edges.slice(0, 30),

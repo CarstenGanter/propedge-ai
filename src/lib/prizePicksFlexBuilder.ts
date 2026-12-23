@@ -1,5 +1,5 @@
 import { PRIZEPICKS_FLEX_PAYOUTS } from "@/lib/settlement";
-import type { PrizePicksEdge } from "@/lib/prizePicksScanner";
+import { EDGE_SOURCE_RANK, type PrizePicksEdge } from "@/lib/prizePicksScanner";
 import { normalizeTeamName } from "@/lib/utils/teamName";
 
 export interface CrossSportPrizePicksEdge extends PrizePicksEdge {
@@ -282,7 +282,7 @@ export function selectBestFlexSlip(
 ): BestFlexSlipSelection {
   const sorted = [...edges].sort(
     (a, b) =>
-      (a.source === "EXACT_LINE" ? 0 : 1) - (b.source === "EXACT_LINE" ? 0 : 1) ||
+      EDGE_SOURCE_RANK[a.source] - EDGE_SOURCE_RANK[b.source] ||
       b.flexValue - a.flexValue ||
       b.prob - a.prob,
   );

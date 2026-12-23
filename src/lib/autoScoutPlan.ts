@@ -5,6 +5,7 @@ import type {
 } from "@/lib/prizePicksFlexBuilder";
 import { detectFlexCorrelationWarnings, selectBestFlexSlip } from "@/lib/prizePicksFlexBuilder";
 import type { PickemVenue } from "@/lib/prizePicksScanner";
+import { RELIABLE_MIN_GROUPS } from "@/lib/analysis/marketConsensus";
 import { UNDERDOG_FLEX_PAYOUTS } from "@/lib/analysis/pickemMath";
 import { PRIZEPICKS_FLEX_PAYOUTS } from "@/lib/settlement";
 
@@ -16,7 +17,7 @@ import { PRIZEPICKS_FLEX_PAYOUTS } from "@/lib/settlement";
  *  - Never double-fetches the same wave
  *  - Evaluates BOTH PrizePicks (5/6-Flex) and Underdog (5/6-Flex Insured, 53.82% bar)
  *    using slip-level +3% EV so strong anchors pair cleanly with strictly +EV filler legs
- *  - Only uses legs the books priced at that line; curve-translated legs never trigger a PLAY
+ *  - Only uses legs three books priced at that line (or at both half-lines around it); curve legs never trigger a PLAY
  *  - Automatically strips negative-correlation same-team pairs before recommending
  *  - Computes Quarter-Kelly stake capped at the user's hard max ($5 default)
  */
@@ -150,19 +151,20 @@ export interface AutoScoutRecommendation {
   stake: number;
   /** Stable fingerprint so Auto-Scout never pings the exact same slip twice. */
   fingerprint: string;
-  /** Legs above break-even only on the fitted curve, left out of the slip (see isPlayableLeg). */
-  heldBackCurveLegs: number;
+  /** Legs above break-even that too few books priced (curve, or thin half-lines), left out of the slip (see isPlayableLeg). */
+  heldBackLegs: number;
 }
 
 /**
- * Whether a leg may go into a PLAY alert: the books must have priced its line.
- * A CURVE leg is our own translation from other lines, and in the 2026-12-22
+ * Whether a leg may go into a PLAY alert: three independent books must have
+ * priced its line, or each of the half-lines around it. A CURVE leg is our own translation from other lines, and in the 2026-12-22
  * audit those won 45.5% of graded legs against 55.7% predicted (n = 143, 95%
  * 37-54%), under the 54.25% break-even. The Scanner still lists them; they
  * just can't trigger a recommendation.
  */
-export function isPlayableLeg(edge: Pick<CrossSportPrizePicksEdge, "source">): boolean {
-  return edge.source !== "CURVE";
+export function isPlayableLeg(edge: Pick<CrossSportPrizePicksEdge, "source" | "lineGroups">): boolean {
+  if (edge.source === "HALF_LINES") return edge.lineGroups >= RELIABLE_MIN_GROUPS;
+  return edge.source === "EXACT_LINE";
 }
 
 /**
@@ -181,8 +183,8 @@ export function evaluateAutoScoutSlip(input: {
   const payoutTable = venue === "underdog" ? UNDERDOG_FLEX_PAYOUTS : PRIZEPICKS_FLEX_PAYOUTS;
   const minEv = input.minEv ?? AUTO_SCOUT_MIN_SLIP_EV;
   const candidates = input.candidates.filter(isPlayableLeg);
-  const heldBackCurveLegs = input.candidates.length - candidates.length;
-  const heldBackNote = heldBackCurveLegs > 0 ? `; ${heldBackCurveLegs} curve-priced leg(s) held back` : "";
+  const heldBackLegs = input.candidates.length - candidates.length;
+  const heldBackNote = heldBackLegs > 0 ? `; ${heldBackLegs} leg(s) without 3 books at the line held back` : "";
 
   // Try 6-Flex and 5-Flex and keep the higher-EV clean slip.
   const evaluateSize = (size: 5 | 6): { sel: BestFlexSlipSelection; notes: FlexCorrelationNote[] } => {
@@ -251,7 +253,7 @@ export function evaluateAutoScoutSlip(input: {
       correlationNotes: notes,
       stake: 0,
       fingerprint,
-      heldBackCurveLegs,
+      heldBackLegs,
     };
   }
 
@@ -264,7 +266,7 @@ export function evaluateAutoScoutSlip(input: {
       correlationNotes: notes,
       stake: 0,
       fingerprint,
-      heldBackCurveLegs,
+      heldBackLegs,
     };
   }
 
@@ -277,7 +279,7 @@ export function evaluateAutoScoutSlip(input: {
       correlationNotes: notes,
       stake: 0,
       fingerprint,
-      heldBackCurveLegs,
+      heldBackLegs,
     };
   }
 
@@ -298,7 +300,7 @@ export function evaluateAutoScoutSlip(input: {
       correlationNotes: notes,
       stake: 0,
       fingerprint,
-      heldBackCurveLegs,
+      heldBackLegs,
     };
   }
 
@@ -310,7 +312,7 @@ export function evaluateAutoScoutSlip(input: {
     correlationNotes: notes,
     stake,
     fingerprint,
-    heldBackCurveLegs,
+    heldBackLegs,
   };
 }
 
@@ -347,7 +349,7 @@ export function formatAutoScoutAlert(input: {
           ? "OVER (More)"
           : "UNDER (Less)";
     const prob = (leg.prob * 100).toFixed(1);
-    const tag = leg.source === "EXACT_LINE" ? "exact" : "curve";
+    const tag = leg.source === "EXACT_LINE" ? "exact" : leg.source === "HALF_LINES" ? "half-lines" : "curve";
     lines.push(
       `${i + 1}. ${leg.playerName} (${leg.sport}) — ${dir} ${leg.prizePicksLine} ${leg.propType} [${prob}%, ${tag}]`,
     );
@@ -394,13 +396,13 @@ export function formatAutoScoutPassSummary(input: {
   const ppLine =
     topPp.length > 0
       ? `PrizePicks top: ${topPp.map(fmtLeg).join(", ")}`
-      : input.rec.heldBackCurveLegs > 0
+      : input.rec.heldBackLegs > 0
         ? "PrizePicks: no leg the books priced clears 54.25% break-even."
         : "PrizePicks: 0 legs above 54.25% break-even.";
   const udLine =
     topUd.length > 0
       ? `Underdog top: ${topUd.map(fmtLeg).join(", ")}`
-      : (input.underdogRec?.heldBackCurveLegs ?? 0) > 0
+      : (input.underdogRec?.heldBackLegs ?? 0) > 0
         ? "Underdog: no leg the books priced clears 53.82% break-even."
         : "Underdog: 0 legs above 53.82% break-even.";
 

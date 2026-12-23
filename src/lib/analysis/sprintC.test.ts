@@ -108,6 +108,7 @@ describe("Sprint C — 6-Flex Payout Bars & Correlation Guard", () => {
       value: 0.57 / 0.5493,
       flexValue: 0.57 / 0.5425,
       source: "EXACT_LINE",
+      lineGroups: 3,
       onBoard: true,
     });
 

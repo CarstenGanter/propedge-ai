@@ -1,6 +1,7 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { StatCard } from "@/components/common";
+import { EDGE_SOURCE_LABEL } from "@/lib/prizePicksScanner";
 import type { PrizePicksScorecard, ScorecardBucket } from "@/lib/prizePicksScorecard";
 import { cn } from "@/lib/utils/cn";
 
@@ -217,7 +218,7 @@ export function PrizePicksScorecardPanel({ scorecard }: { scorecard: PrizePicksS
                               : "bg-warning/15 text-warning",
                           )}
                         >
-                          {r.source === "EXACT_LINE" ? "Exact" : "Curve"}
+                          {EDGE_SOURCE_LABEL[r.source]}
                         </span>
                       </td>
                       <td className="px-2 py-2 text-right font-mono text-foreground">

@@ -16,6 +16,7 @@ import {
   selectBestFlexSlip,
   type CrossSportPrizePicksEdge,
 } from "@/lib/prizePicksFlexBuilder";
+import { EDGE_SOURCE_LABEL } from "@/lib/prizePicksScanner";
 import { prizePicksFlexMaxMultiplier } from "@/lib/settlement";
 import { createPrizePicksFlexSlip } from "@/server/actions/parlays";
 import { cn } from "@/lib/utils/cn";
@@ -326,7 +327,7 @@ export function CrossSportFlexBuilderCard({
                           : "bg-warning/15 text-warning",
                       )}
                     >
-                      {edge.source === "EXACT_LINE" ? "3-Book Exact" : "Curve"}
+                      {EDGE_SOURCE_LABEL[edge.source]}
                     </span>
                     {edge.pPush > 0.01 && (
                       <span

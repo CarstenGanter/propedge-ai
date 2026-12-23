@@ -15,7 +15,7 @@ import { CrossSportFlexBuilderCard } from "./CrossSportFlexBuilderCard";
 const leg = (i: number): CrossSportPrizePicksEdge => ({
   propId: `p${i}`, playerName: `Player ${i}.`, team: `T${i}`, opponent: `O${i}`, sport: "NBA", date: "2026-12-22",
   gameStartTime: null, playerTeamId: `T${i}`, propType: "Points", prizePicksLine: 20.5, booksLine: 20.5, direction: "OVER",
-  prob: 0.6, pPush: 0, value: 1.1, flexValue: 1.1, source: "EXACT_LINE", onBoard: true,
+  prob: 0.6, pPush: 0, value: 1.1, flexValue: 1.1, source: "EXACT_LINE", lineGroups: 3, onBoard: true,
 });
 
 describe("CrossSportFlexBuilderCard state that follows its props", () => {

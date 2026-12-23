@@ -26,6 +26,7 @@ function makeEdge(overrides: Partial<CrossSportPrizePicksEdge> & { propId: strin
     value: 0.575 / 0.5493,
     flexValue: 0.575 / 0.5425,
     source: "EXACT_LINE",
+    lineGroups: 3,
     onBoard: true,
     ...overrides,
   };
@@ -207,8 +208,8 @@ describe("Auto-Scout only recommends legs the books actually priced", () => {
       const rec = evaluateAutoScoutSlip({ venue, candidates: [1, 2, 3, 4, 5, 6].map((i) => curve(i)), bankroll: 100, maxStake: 5 });
       expect(rec.action).toBe("PASS");
       expect(rec.stake).toBe(0);
-      expect(rec.heldBackCurveLegs).toBe(6);
-      expect(rec.reason).toContain("6 curve-priced leg(s) held back");
+      expect(rec.heldBackLegs).toBe(6);
+      expect(rec.reason).toContain("6 leg(s) without 3 books at the line held back");
     }
   });
 
@@ -223,13 +224,13 @@ describe("Auto-Scout only recommends legs the books actually priced", () => {
     expect(rec.action).toBe("PLAY");
     expect(rec.selection.selected).toHaveLength(5);
     expect(rec.selection.selected.some((e) => e.source === "CURVE")).toBe(false);
-    expect(rec.heldBackCurveLegs).toBe(2);
+    expect(rec.heldBackLegs).toBe(2);
   });
 
   it("says in the PASS summary that legs were held back, not that none cleared the bar", () => {
     const rec = evaluateAutoScoutSlip({ candidates: [curve(1)], bankroll: 100, maxStake: 5 });
     const msg = formatAutoScoutPassSummary({ fetchedSports: ["NHL"], fetchNotes: [], rec, totalScannedProps: 10 });
-    expect(msg.body).toContain("1 curve-priced leg(s) held back");
+    expect(msg.body).toContain("1 leg(s) without 3 books at the line held back");
     expect(msg.body).not.toContain("0 legs above");
   });
 });

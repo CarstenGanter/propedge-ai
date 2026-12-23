@@ -29,6 +29,7 @@ function edge(overrides: Partial<CrossSportPrizePicksEdge> & { propId: string; p
     value: 0.57 / 0.549,
     flexValue: 0.57 / PRIZEPICKS_FIVE_FLEX_BAR,
     source: "CURVE",
+    lineGroups: 0,
     onBoard: false,
     ...overrides,
   };

@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { buildConsensus, consensusSideProb, favouredSide, readAtLine, type RawQuote } from "@/lib/analysis/marketConsensus";
 import type { MarketSnapshot } from "@/lib/marketSnapshot";
 import { liveOddsProvider } from "@/lib/providers/oddsProvider";
-import { MIN_RUSHING_CURVE_LINE, scanPrizePicksEdges } from "./prizePicksScanner";
+import { halfLineBracket } from "@/lib/analysis/halfLineBracket";
+import { isPlayableLeg } from "./autoScoutPlan";
+import { MIN_RUSHING_CURVE_LINE, scanPrizePicksEdges, scanVenueEdges } from "./prizePicksScanner";
 import { teamsMatch } from "@/lib/utils/teamName";
 
 const NOW = new Date("2026-12-13T17:05:00Z");
@@ -120,6 +122,35 @@ describe("whole-number push-conditional probability parity (liveOddsProvider & f
     });
     expect(market?.probOverAtLine).toBeCloseTo(expectedOver, 4);
     expect(market?.probOverAtLine).toBeGreaterThan(0.54);
+  });
+});
+
+describe("scanVenueEdges — a whole-number line with half-lines posted either side", () => {
+  const row = (md: string) => ({ id: "w1", playerName: "J. Randle", team: "Nets", opponent: "Celtics", propType: "Assists", line: 4.5, marketDataJson: md });
+  const books = ["fanduel", "draftkings", "betmgm"];
+  // Over 4.5 at +100/-120, Under 3.5 at +150/-190: Over 4 is well ahead once the tie is refunded.
+  const upper = books.map((book) => ({ book, line: 4.5, over: 100, under: -120 }));
+  const lower = ["bovada", "betonlineag", "betrivers"].map((book) => ({ book, line: 3.5, over: -190, under: 150 }));
+  const scan = (quotes: RawQuote[]) => scanVenueEdges([row(makeSnapshot("Assists", quotes, 4))], new Set(), { now: NOW, minFlexValue: 1 });
+
+  it("prices the leg from those half-lines, not the curve, and records how many books stand behind the thinner one", () => {
+    const [edge] = scan([...upper, ...lower]);
+    const bracket = halfLineBracket([...upper, ...lower].map((q) => ({ ...q, lastUpdate: FRESH })), 4, NOW)!;
+    expect(edge).toMatchObject({ source: "HALF_LINES", direction: "OVER", lineGroups: 3 });
+    expect(edge.prob).toBeCloseTo(bracket.pOverGraded, 10);
+    expect(edge.pPush).toBeCloseTo(bracket.pPush, 10);
+  });
+
+  it("is only playable in Auto-Scout with three books at each half-line", () => {
+    expect(isPlayableLeg(scan([...upper, ...lower])[0])).toBe(true);
+    const thin = scan([...upper, lower[0]])[0];
+    expect(thin).toMatchObject({ source: "HALF_LINES", lineGroups: 1 });
+    expect(isPlayableLeg(thin)).toBe(false);
+  });
+
+  it("drops the leg when the half-lines are too thin, and falls back to the curve when only one was posted", () => {
+    expect(scan([upper[0], lower[0]])).toEqual([]);
+    for (const e of scan(upper)) expect(e.source).toBe("CURVE");
   });
 });
 

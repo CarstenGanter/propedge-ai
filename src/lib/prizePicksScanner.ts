@@ -1,9 +1,22 @@
-import { consensusOf, parseSnapshot } from "@/lib/marketSnapshot";
-import { bestPrizePicksSide, prizePicksFlexValue, prizePicksValue } from "@/lib/analysis/venues";
-import { UNDERDOG_SIX_FLEX_BAR, valueVerdict } from "@/lib/analysis/pickemMath";
-import type { LineReadSource } from "@/lib/analysis/marketConsensus";
+import { consensusOf, parseSnapshot, type MarketSnapshot } from "@/lib/marketSnapshot";
+import { bestPrizePicksSide } from "@/lib/analysis/venues";
+import { PRIZEPICKS_FIVE_FLEX_BAR, PRIZEPICKS_LEG_BAR, UNDERDOG_SIX_FLEX_BAR, valueVerdict } from "@/lib/analysis/pickemMath";
+import { halfLineBracket } from "@/lib/analysis/halfLineBracket";
+import type { ConsensusModel, LineReadSource } from "@/lib/analysis/marketConsensus";
 
 export type PickemVenue = "prizepicks" | "underdog";
+
+/** How a scanner leg was priced. HALF_LINES: a whole number priced from the books' half-lines either side (halfLineBracket). */
+export type EdgeSource = LineReadSource | "HALF_LINES";
+
+export const EDGE_SOURCE_LABEL: Record<EdgeSource, string> = {
+  EXACT_LINE: "3-Book Exact",
+  HALF_LINES: "Half-Lines",
+  CURVE: "Curve",
+};
+
+/** Sort order of a leg's evidence: books' price at the line, then at the half-lines around it, then our curve. */
+export const EDGE_SOURCE_RANK: Record<EdgeSource, number> = { EXACT_LINE: 0, HALF_LINES: 1, CURVE: 2 };
 
 export interface PrizePicksEdge {
   propId: string;
@@ -20,7 +33,9 @@ export interface PrizePicksEdge {
   pPush: number;
   value: number;
   flexValue: number;
-  source: LineReadSource;
+  source: EdgeSource;
+  /** Independent pricing groups at the line played, or at the thinner of the two half-lines; 0 for a curve read. */
+  lineGroups: number;
   onBoard: boolean;
   /** Which pick'em venue this edge was priced against (default "prizepicks"). */
   venue?: PickemVenue;
@@ -43,6 +58,41 @@ export interface ScannablePropRow {
  * exact-line 3-book prices are still allowed because sportsbooks price kneel-downs in.
  */
 export const MIN_RUSHING_CURVE_LINE = 7.5;
+
+interface VenueSideRead {
+  dir: "OVER" | "UNDER";
+  prob: number;
+  pPush: number;
+  source: EdgeSource;
+  lineGroups: number;
+}
+
+/**
+ * The favoured side at a venue's line, or null when it isn't reliably priced.
+ * A whole number no book posted is read from the half-lines either side when
+ * both were posted; if those are too thin or disagree the leg is dropped
+ * rather than handed back to the curve, which knows less than they do.
+ */
+function readVenueSide(snap: MarketSnapshot, consensus: ConsensusModel, venueLine: number, now: Date): VenueSideRead | null {
+  const { dir, read } = bestPrizePicksSide(consensus, venueLine);
+  if (read.source === "CURVE" && snap.quotes?.length) {
+    const quotes = snap.quotes.map((q) => ({ ...q, lastUpdate: q.lastUpdate ?? snap.fetchedAt }));
+    const bracket = halfLineBracket(quotes, venueLine, now);
+    if (bracket) {
+      if (!bracket.reliable) return null;
+      const over = bracket.pOverGraded >= 0.5;
+      return {
+        dir: over ? "OVER" : "UNDER",
+        prob: over ? bracket.pOverGraded : 1 - bracket.pOverGraded,
+        pPush: bracket.pPush,
+        source: "HALF_LINES",
+        lineGroups: bracket.minGroups,
+      };
+    }
+  }
+  if (!read.priced || !read.reliable) return null;
+  return { dir, prob: read.probAtVenue, pPush: read.pPush, source: read.source, lineGroups: read.exactLineGroups };
+}
 
 /**
  * Scan every pending prop on a slate for reliable, fresh (< 6h) fixed-payout
@@ -72,20 +122,17 @@ export function scanVenueEdges(
     if (venueLine == null) continue;
     const consensus = consensusOf(snap, { asOf: now });
     if (!consensus) continue;
-    const best = bestPrizePicksSide(consensus, venueLine);
-    if (!best.read.priced || !best.read.reliable) continue;
+    const read = readVenueSide(snap!, consensus, venueLine, now);
+    if (!read) continue;
     if (
-      best.read.source === "CURVE" &&
+      read.source === "CURVE" &&
       prop.propType === "Rushing Yards" &&
       Math.min(venueLine, consensus.referenceLine) <= MIN_RUSHING_CURVE_LINE
     ) {
       continue;
     }
-    const value = prizePicksValue(best.read);
-    const flexValue =
-      venue === "underdog"
-        ? best.read.probAtVenue / UNDERDOG_SIX_FLEX_BAR
-        : prizePicksFlexValue(best.read);
+    const value = read.prob / PRIZEPICKS_LEG_BAR;
+    const flexValue = read.prob / (venue === "underdog" ? UNDERDOG_SIX_FLEX_BAR : PRIZEPICKS_FIVE_FLEX_BAR);
     if (opts?.minFlexValue != null) {
       if (flexValue < opts.minFlexValue) continue;
     } else if (valueVerdict(flexValue) !== "edge") {
@@ -97,30 +144,27 @@ export function scanVenueEdges(
       team: prop.team,
       opponent: prop.opponent,
       propType: prop.propType,
-      direction: best.dir,
+      direction: read.dir,
       prizePicksLine: venueLine,
       booksLine: consensus.referenceLine,
-      prob: best.read.probAtVenue,
-      pPush: best.read.pPush,
+      prob: read.prob,
+      pPush: read.pPush,
       value,
       flexValue,
-      source: best.read.source,
+      source: read.source,
+      lineGroups: read.lineGroups,
       onBoard: boardPropIds.has(prop.id),
       venue,
     });
   }
-  edges.sort(
-    (a, b) =>
-      (a.source === "EXACT_LINE" ? 0 : 1) - (b.source === "EXACT_LINE" ? 0 : 1) ||
-      b.flexValue - a.flexValue,
-  );
+  edges.sort((a, b) => EDGE_SOURCE_RANK[a.source] - EDGE_SOURCE_RANK[b.source] || b.flexValue - a.flexValue);
   return edges;
 }
 
 /**
  * Scan every pending prop on a slate for reliable, fresh (< 6h) PrizePicks
  * fixed-payout +EV edges (clearing the 5-Pick Flex 54.25% bar by at least +2%).
- * Exact-line 3-book edges sort ahead of curve reads, then by highest 5-Flex EV.
+ * Exact-line 3-book edges sort first, then half-line reads, then curve reads, each by highest 5-Flex EV.
  */
 export function scanPrizePicksEdges(
   props: ScannablePropRow[],
