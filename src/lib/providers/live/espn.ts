@@ -444,6 +444,49 @@ export function basketballBoxStat(groups: EspnStatGroup[], playerName: string, p
   return { kind: "absent" };
 }
 
+/**
+ * Hockey box scores by machine key. Labels are a trap here: "S" (shotsTotal)
+ * is shots on goal, while "SOG" (shootoutGoals) is shootout goals — 0 for
+ * nearly every skater, so matching the label settled every Shots on Goal Under
+ * as a win.
+ */
+const HOCKEY_BOX_KEYS: Record<string, string[]> = {
+  "shots on goal": ["shotsTotal"],
+  goals: ["goals"],
+  assists: ["assists"],
+  points: ["goals", "assists"],
+  saves: ["saves"],
+};
+
+/**
+ * Pure hockey box-score reader (exported for tests). ESPN lists only players
+ * who dressed, so a scratch is "absent"; 0:00 on ice is a DNP. Neither is
+ * ever graded as a real 0.
+ */
+export function hockeyBoxStat(groups: EspnStatGroup[], playerName: string, propType: string): BoxStat {
+  const spec = HOCKEY_BOX_KEYS[propType.toLowerCase()];
+  if (!spec) return { kind: "unreadable", reason: `no box-score key for ${propType}` };
+  const who = resolveBoxPlayer(groups, playerName);
+  if (who === "ambiguous") return { kind: "ambiguous" };
+  if (!who) return { kind: "absent" };
+  const hits = groups.flatMap((g) => rowsOf([g], who.name).map((row) => ({ keys: g.keys ?? [], row })));
+  if (hits.length > 1) return { kind: "ambiguous" };
+  const { keys, row } = hits[0];
+  if (row.didNotPlay === true) return { kind: "dnp" };
+  const stats = row.stats ?? [];
+  const toi = keys.indexOf("timeOnIce");
+  if (toi >= 0 && toi < stats.length && isZeroMinutes(stats[toi])) return { kind: "dnp" };
+  let total = 0;
+  for (const key of spec) {
+    const idx = keys.indexOf(key);
+    if (idx < 0) return { kind: "unreadable", reason: `ESPN's hockey stats no longer list "${key}" for this player` };
+    const n = parseBoxNumber(stats[idx]);
+    if (n == null) return { kind: "unreadable", reason: `"${key}" reads "${stats[idx] ?? ""}"` };
+    total += n;
+  }
+  return { kind: "stat", value: total };
+}
+
 /** basketballBoxStat as a number, null for anything but a stat. */
 export function extractBasketballBoxStat(groups: EspnStatGroup[], playerName: string, propType: string): number | null {
   return valueOf(basketballBoxStat(groups, playerName, propType));
@@ -456,6 +499,7 @@ export function espnGradesProp(sport: string, propType: string, league?: string)
   const t = propType.toLowerCase();
   if (path.sport === "football") return t in FOOTBALL_BOX_KEYS;
   if (path.sport === "basketball") return t in BASKETBALL_BOX_KEYS;
+  if (path.sport === "hockey") return t in HOCKEY_BOX_KEYS;
   return t in STAT_MATCHERS;
 }
 
@@ -477,6 +521,7 @@ export async function fetchPlayerGameStat(
 
   if (path.sport === "football") return footballBoxStat(teams.flatMap((t) => t.statistics ?? []), playerName, propType);
   if (path.sport === "basketball") return basketballBoxStat(teams.flatMap((t) => t.statistics ?? []), playerName, propType);
+  if (path.sport === "hockey") return hockeyBoxStat(teams.flatMap((t) => t.statistics ?? []), playerName, propType);
 
   const matchers = STAT_MATCHERS[propType.toLowerCase()];
   if (!matchers) return { kind: "unreadable", reason: `no box-score column for ${propType}` };
