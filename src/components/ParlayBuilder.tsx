@@ -48,11 +48,15 @@ export function ParlayBuilder({
   const [payoutMode, setPayoutMode] = React.useState<SlipPayoutMode>("standard");
   const [placedReal, setPlacedReal] = React.useState(false);
 
-  React.useEffect(() => {
+  // Follow the Flex table as legs or mode change (during render, so no frame shows the old multiplier).
+  const flexKey = `${payoutMode}:${selected.size}`;
+  const [syncedFlexKey, setSyncedFlexKey] = React.useState(flexKey);
+  if (syncedFlexKey !== flexKey) {
+    setSyncedFlexKey(flexKey);
     if (payoutMode === "prizepicks_flex" && selected.size >= 3 && selected.size <= 6) {
       setMultiplier(String(prizePicksFlexMaxMultiplier(selected.size)));
     }
-  }, [payoutMode, selected.size]);
+  }
   const [pending, startTransition] = React.useTransition();
   const [msg, setMsg] = React.useState<string | null>(null);
 

@@ -47,17 +47,15 @@ export function CrossSportFlexBuilderCard({
 
   // Sync selection whenever `router.refresh()` brings in fresh edges (e.g., right after sniping a game)
   // or drops started/stale props, so selectedIds never holds stale IDs.
-  const candidateKey = candidates.map((c) => c.propId).join(",");
-  const initialKey = initialSelectedIds.join(",");
-  React.useEffect(() => {
+  // Adjusted during render rather than in an effect, so no frame ever shows the old selection.
+  const poolKey = `${candidates.map((c) => c.propId).join(",")}|${initialSelectedIds.join(",")}`;
+  const [syncedPoolKey, setSyncedPoolKey] = React.useState(poolKey);
+  if (syncedPoolKey !== poolKey) {
+    setSyncedPoolKey(poolKey);
     const valid = new Set(candidates.map((c) => c.propId));
-    setSelectedIds((prev) => {
-      const pruned = prev.filter((id) => valid.has(id));
-      if (pruned.length === 0 && initialSelectedIds.length > 0) return initialSelectedIds;
-      return pruned;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [candidateKey, initialKey]);
+    const pruned = selectedIds.filter((id) => valid.has(id));
+    setSelectedIds(pruned.length === 0 && initialSelectedIds.length > 0 ? initialSelectedIds : pruned);
+  }
 
   const selectedEdges = React.useMemo(
     () => candidates.filter((c) => selectedIds.includes(c.propId)),
@@ -70,9 +68,11 @@ export function CrossSportFlexBuilderCard({
     ? prizePicksFlexMaxMultiplier(selectedEdges.length)
     : 10;
   const [multText, setMultText] = React.useState<string>(String(defaultTopMult));
-  React.useEffect(() => {
+  const [syncedTopMult, setSyncedTopMult] = React.useState(defaultTopMult);
+  if (syncedTopMult !== defaultTopMult) {
+    setSyncedTopMult(defaultTopMult);
     setMultText(String(defaultTopMult));
-  }, [defaultTopMult]);
+  }
   const parsedMult = Number(multText);
   const effectiveTopMult = Number.isFinite(parsedMult) && parsedMult > 1 ? parsedMult : defaultTopMult;
 
@@ -92,12 +92,9 @@ export function CrossSportFlexBuilderCard({
     [currentBankroll, economics?.quarterKellyFraction, defaultStake],
   );
 
-  const [stakeText, setStakeText] = React.useState<string>(() => String(kellyStake > 0 ? kellyStake : defaultStake));
-  const [stakeTouched, setStakeTouched] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!stakeTouched) setStakeText(String(kellyStake > 0 ? kellyStake : defaultStake));
-  }, [kellyStake, defaultStake, stakeTouched]);
+  // What the user typed, or null while the stake still follows the recommendation.
+  const [typedStake, setTypedStake] = React.useState<string | null>(null);
+  const stakeText = typedStake ?? String(kellyStake > 0 ? kellyStake : defaultStake);
 
   const parsedStake = Number(stakeText);
   const stakeValid = Number.isFinite(parsedStake) && parsedStake > 0;
@@ -403,10 +400,7 @@ export function CrossSportFlexBuilderCard({
                   min={0.5}
                   step={0.5}
                   value={stakeText}
-                  onChange={(e) => {
-                    setStakeTouched(true);
-                    setStakeText(e.target.value);
-                  }}
+                  onChange={(e) => setTypedStake(e.target.value)}
                   className="h-8 w-20 font-mono text-xs"
                 />
               </label>

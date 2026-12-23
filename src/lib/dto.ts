@@ -1,6 +1,5 @@
 import type {
   BankrollEntry,
-  Evidence,
   Parlay,
   ParlayLeg,
   Pick,

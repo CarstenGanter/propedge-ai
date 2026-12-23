@@ -147,9 +147,11 @@ function SlipCard({
   const router = useRouter();
   const [pending, startTransition] = React.useTransition();
   const [multiplier, setMultiplier] = React.useState(String(slip.multiplier));
-  React.useEffect(() => {
+  const [syncedMultiplier, setSyncedMultiplier] = React.useState(slip.multiplier);
+  if (syncedMultiplier !== slip.multiplier) {
+    setSyncedMultiplier(slip.multiplier);
     setMultiplier(String(slip.multiplier));
-  }, [slip.multiplier]);
+  }
   const [placedReal, setPlacedReal] = React.useState(false);
   // The quote this slip was confirmed for, if any. Any change to its legs,
   // lines, sides or total makes the current key differ, so it reverts to an estimate.
