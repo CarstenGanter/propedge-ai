@@ -96,6 +96,25 @@ describe("Auto-Scout Stake Cap, Negative-Correlation Filter & Alert Formatting",
     ).toBe(0);
   });
 
+  it("stakes a share of the bankroll there is: $0 once it is gone, never as if it were $25", () => {
+    const stake = (bankroll: number) => computeCappedStake({ bankroll, quarterKellyFraction: 0.08, ev: 0.15, maxStake: 5 });
+    expect(stake(-14.92)).toBe(0);
+    expect(stake(0)).toBe(0);
+    expect(stake(10)).toBe(1); // 0.08 x $10 is under the $1 minimum entry; sized off $25 it was $2
+    expect(stake(50)).toBe(4);
+  });
+
+  it("passes on a good slip when the bankroll is negative, and says what to do about it", () => {
+    const candidates = [1, 2, 3, 4, 5].map((i) =>
+      makeEdge({ propId: `b${i}`, playerName: `P${i}`, team: `A${i}`, opponent: `B${i}`, playerTeamId: `A${i}`, prob: 0.6 }),
+    );
+    expect(evaluateAutoScoutSlip({ candidates, bankroll: 100, maxStake: 5 }).action).toBe("PLAY");
+    const rec = evaluateAutoScoutSlip({ candidates, bankroll: -14.92, maxStake: 5 });
+    expect(rec).toMatchObject({ action: "PASS", stake: 0 });
+    expect(rec.reason).toContain("Bankroll is -$14.92");
+    expect(rec.reason).toContain("Settings");
+  });
+
   it("passes when fewer than 5 legs or EV is below +3%, and plays cleanly when 5+ sharp legs exist", () => {
     const tooFew = evaluateAutoScoutSlip({
       candidates: [

@@ -3,7 +3,7 @@ import type {
   CrossSportPrizePicksEdge,
   FlexCorrelationNote,
 } from "@/lib/prizePicksFlexBuilder";
-import { detectFlexCorrelationWarnings, selectBestFlexSlip } from "@/lib/prizePicksFlexBuilder";
+import { detectFlexCorrelationWarnings, MIN_ENTRY, selectBestFlexSlip } from "@/lib/prizePicksFlexBuilder";
 import type { PickemVenue } from "@/lib/prizePicksScanner";
 import { RELIABLE_MIN_GROUPS } from "@/lib/analysis/marketConsensus";
 import { UNDERDOG_FLEX_PAYOUTS } from "@/lib/analysis/pickemMath";
@@ -123,7 +123,8 @@ export function decideSportWaveFetch(input: {
 
 /**
  * Compute Quarter-Kelly stake capped cleanly at the user's hard max stake (default $5).
- * Returns $0 when EV is below the minimum bar (`minEv`).
+ * Returns $0 when EV is below the minimum bar (`minEv`), or when the bankroll
+ * can't cover the $1 minimum entry.
  */
 export function computeCappedStake(input: {
   bankroll: number;
@@ -133,11 +134,10 @@ export function computeCappedStake(input: {
   minEv?: number;
 }): number {
   const minEv = input.minEv ?? AUTO_SCOUT_MIN_SLIP_EV;
-  if (!(input.ev >= minEv) || !(input.quarterKellyFraction > 0)) return 0;
-  const maxStake = Math.max(1, input.maxStake);
-  const effectiveBankroll = Math.max(25, input.bankroll);
-  const raw = effectiveBankroll * input.quarterKellyFraction;
-  const clamped = Math.min(maxStake, Math.max(1, raw));
+  if (!(input.ev >= minEv) || !(input.quarterKellyFraction > 0) || !(input.bankroll >= MIN_ENTRY)) return 0;
+  const maxStake = Math.max(MIN_ENTRY, input.maxStake);
+  const raw = input.bankroll * input.quarterKellyFraction;
+  const clamped = Math.min(maxStake, Math.max(MIN_ENTRY, raw));
   // Round to nearest $0.50 for clean PrizePicks / Underdog entry sizing.
   return Math.round(clamped * 2) / 2;
 }
@@ -154,6 +154,8 @@ export interface AutoScoutRecommendation {
   /** Legs above break-even that too few books priced (curve, or thin half-lines), left out of the slip (see isPlayableLeg). */
   heldBackLegs: number;
 }
+
+const formatDollars = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 
 /**
  * Whether a leg may go into a PLAY alert: three independent books must have
@@ -295,7 +297,10 @@ export function evaluateAutoScoutSlip(input: {
     return {
       venue,
       action: "PASS",
-      reason: `Quarter-Kelly stake is $0`,
+      reason:
+        input.bankroll >= MIN_ENTRY
+          ? "Quarter-Kelly stake is $0"
+          : `Bankroll is ${formatDollars(input.bankroll)}, so there is nothing to stake. If you have deposited since, update the starting bankroll in Settings`,
       selection: sel,
       correlationNotes: notes,
       stake: 0,

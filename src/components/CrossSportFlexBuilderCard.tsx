@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import {
   detectFlexCorrelationWarnings,
   hasTwoTeams,
+  MIN_ENTRY,
   prizePicksFlexSlipEV,
   recommendedFlexStake,
   selectBestFlexSlip,
@@ -89,13 +90,15 @@ export function CrossSportFlexBuilderCard({
   );
 
   const kellyStake = React.useMemo(
-    () => recommendedFlexStake(currentBankroll, economics?.quarterKellyFraction ?? 0, defaultStake),
-    [currentBankroll, economics?.quarterKellyFraction, defaultStake],
+    () => recommendedFlexStake(currentBankroll, economics?.quarterKellyFraction ?? 0),
+    [currentBankroll, economics?.quarterKellyFraction],
   );
 
   // What the user typed, or null while the stake still follows the recommendation.
   const [typedStake, setTypedStake] = React.useState<string | null>(null);
-  const stakeText = typedStake ?? String(kellyStake > 0 ? kellyStake : defaultStake);
+  // With no bankroll left nothing is suggested: a bet already placed can still be logged by typing its stake.
+  const bankrollEmpty = !(currentBankroll >= MIN_ENTRY);
+  const stakeText = typedStake ?? (bankrollEmpty ? "" : String(kellyStake > 0 ? kellyStake : defaultStake));
 
   const parsedStake = Number(stakeText);
   const stakeValid = Number.isFinite(parsedStake) && parsedStake > 0;
@@ -482,6 +485,13 @@ export function CrossSportFlexBuilderCard({
               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
               Push-aware EV is negative ({(economics.ev * 100).toFixed(1)}%) at {effectiveTopMult}× — consider swapping
               whole-number push legs, upgrading to a 6-Flex, or passing.
+            </p>
+          )}
+          {bankrollEmpty && (
+            <p className="mt-2 flex items-center gap-1.5 text-xs text-warning">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              Your bankroll is {currentBankroll < 0 ? "-" : ""}${Math.abs(currentBankroll).toFixed(2)}, so no stake is
+              suggested. If you have deposited since, update the starting bankroll in Settings.
             </p>
           )}
           {overbetWarning && !negativeEvWarning && (

@@ -154,14 +154,21 @@ export function prizePicksFlexSlipEV(
   };
 }
 
-/** Recommended dollar stake from Quarter-Kelly, rounded to $0.50 increments. Returns 0 when EV <= 0. */
-export function recommendedFlexStake(bankroll: number, quarterKellyFraction: number, fallbackStake = 2): number {
-  if (quarterKellyFraction <= 0) return 0;
-  if (!Number.isFinite(bankroll) || bankroll <= 0) return fallbackStake;
+/** Smallest stake ever recommended; a bankroll below it can't be staked. */
+export const MIN_ENTRY = 1;
+
+/**
+ * Recommended dollar stake from Quarter-Kelly, rounded to $0.50 increments.
+ * Returns 0 when EV <= 0, or when the bankroll can't cover MIN_ENTRY: Kelly is
+ * a share of what you have, and it used to answer a lost bankroll with the
+ * default stake.
+ */
+export function recommendedFlexStake(bankroll: number, quarterKellyFraction: number): number {
+  if (quarterKellyFraction <= 0 || !(bankroll >= MIN_ENTRY)) return 0;
   const raw = bankroll * quarterKellyFraction;
   const rounded = Math.round(raw * 2) / 2;
-  const maxSafe = Math.max(1, Math.floor(bankroll * 0.1 * 2) / 2);
-  return Math.max(1, Math.min(maxSafe, rounded));
+  const maxSafe = Math.max(MIN_ENTRY, Math.floor(bankroll * 0.1 * 2) / 2);
+  return Math.max(MIN_ENTRY, Math.min(maxSafe, rounded));
 }
 
 function gameKey(edge: CrossSportPrizePicksEdge): string {

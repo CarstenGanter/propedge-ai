@@ -54,7 +54,7 @@ describe("prizePicksFlexSlipEV", () => {
     expect(res!.quarterKellyFraction).toBeLessThanOrEqual(0.08);
 
     // On a $25 bankroll, Quarter-Kelly recommends a small, survivable stake (never $10).
-    const stake = recommendedFlexStake(25, res!.quarterKellyFraction, 3);
+    const stake = recommendedFlexStake(25, res!.quarterKellyFraction);
     expect(stake).toBeGreaterThanOrEqual(1);
     expect(stake).toBeLessThanOrEqual(2.5);
   });
@@ -78,7 +78,7 @@ describe("prizePicksFlexSlipEV", () => {
     const neg = prizePicksFlexSlipEV(Array(5).fill({ prob: 0.52, pPush: 0.15 }))!;
     expect(neg.ev).toBeLessThan(0);
     expect(neg.quarterKellyFraction).toBe(0);
-    expect(recommendedFlexStake(25, neg.quarterKellyFraction, 3)).toBe(0);
+    expect(recommendedFlexStake(25, neg.quarterKellyFraction)).toBe(0);
   });
 });
 
@@ -90,6 +90,13 @@ describe("settlePrizePicksFlex — 3-Flex official payouts, dynamic 9x, and 1x b
 
     const nineX = settlePrizePicksFlex(10, ["hit", "hit", "hit", "hit", "hit"], { topMultiplier: 9 });
     expect(nineX).toMatchObject({ status: "won", payout: 90, profitLoss: 80 });
+  });
+});
+
+describe("recommendedFlexStake with little or no bankroll", () => {
+  it("suggests nothing when the bankroll can't cover a $1 entry", () => {
+    for (const bankroll of [-14.92, 0, 0.99, NaN]) expect(recommendedFlexStake(bankroll, 0.05)).toBe(0);
+    expect(recommendedFlexStake(1, 0.05)).toBe(1);
   });
 });
 

@@ -27,12 +27,12 @@ describe("CrossSportFlexBuilderCard state that follows its props", () => {
   });
   afterEach(() => act(() => root.unmount()));
 
-  const draw = (ids: number[]) =>
+  const draw = (ids: number[], currentBankroll = 100) =>
     act(() =>
       root.render(
         React.createElement(CrossSportFlexBuilderCard, {
           today: "2026-12-22", candidates: ids.map(leg), initialSelectedIds: ids.slice(0, 5).map((i) => `p${i}`),
-          totalScannedProps: 9, scannedPropsBySport: { NBA: 9 }, currentBankroll: 100, defaultStake: 3,
+          totalScannedProps: 9, scannedPropsBySport: { NBA: 9 }, currentBankroll, defaultStake: 3,
         }),
       ),
     );
@@ -76,5 +76,15 @@ describe("CrossSportFlexBuilderCard state that follows its props", () => {
     expect(fields()[MULT].value).toBe("3");
     draw([11, 12, 13, 14, 15]);
     expect(fields()[MULT].value).toBe("10");
+  });
+
+  it("suggests no stake on an empty bankroll, but still lets a placed bet be logged", () => {
+    draw([1, 2, 3, 4, 5], -14.92);
+    const log = () => [...el.querySelectorAll("button")].find((b) => b.textContent?.includes("Log PrizePicks"))!;
+    expect(fields()[STAKE].value).toBe("");
+    expect(log().disabled).toBe(true);
+    expect(el.textContent).toContain("Your bankroll is -$14.92");
+    type(STAKE, "5");
+    expect(log().disabled).toBe(false);
   });
 });
