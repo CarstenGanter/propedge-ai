@@ -195,3 +195,41 @@ describe("Auto-Scout Stake Cap, Negative-Correlation Filter & Alert Formatting",
     expect(msg.body).toContain("standard 1.0x");
   });
 });
+
+describe("Auto-Scout only recommends legs the books actually priced", () => {
+  const exact = (i: number, prob = 0.575) =>
+    makeEdge({ propId: `e${i}`, playerName: `Exact ${i}`, team: `E${i}`, opponent: `X${i}`, playerTeamId: `E${i}`, prob });
+  const curve = (i: number, prob = 0.62) =>
+    makeEdge({ propId: `c${i}`, playerName: `Curve ${i}`, team: `C${i}`, opponent: `Y${i}`, playerTeamId: `C${i}`, prob, source: "CURVE" });
+
+  it("passes on a slip of curve legs however large its modelled EV, on both venues", () => {
+    for (const venue of ["prizepicks", "underdog"] as const) {
+      const rec = evaluateAutoScoutSlip({ venue, candidates: [1, 2, 3, 4, 5, 6].map((i) => curve(i)), bankroll: 100, maxStake: 5 });
+      expect(rec.action).toBe("PASS");
+      expect(rec.stake).toBe(0);
+      expect(rec.heldBackCurveLegs).toBe(6);
+      expect(rec.reason).toContain("6 curve-priced leg(s) held back");
+    }
+  });
+
+  it("never fills a slip out with a curve leg — 4 exact + 2 curve is a pass", () => {
+    const rec = evaluateAutoScoutSlip({ candidates: [exact(1), exact(2), exact(3), exact(4), curve(1), curve(2)], bankroll: 100, maxStake: 5 });
+    expect(rec.action).toBe("PASS");
+    expect(rec.selection.selected.every((e) => e.source === "EXACT_LINE")).toBe(true);
+  });
+
+  it("still plays five exact legs, leaving stronger-looking curve legs out", () => {
+    const rec = evaluateAutoScoutSlip({ candidates: [curve(1), curve(2), ...[1, 2, 3, 4, 5].map((i) => exact(i))], bankroll: 100, maxStake: 5 });
+    expect(rec.action).toBe("PLAY");
+    expect(rec.selection.selected).toHaveLength(5);
+    expect(rec.selection.selected.some((e) => e.source === "CURVE")).toBe(false);
+    expect(rec.heldBackCurveLegs).toBe(2);
+  });
+
+  it("says in the PASS summary that legs were held back, not that none cleared the bar", () => {
+    const rec = evaluateAutoScoutSlip({ candidates: [curve(1)], bankroll: 100, maxStake: 5 });
+    const msg = formatAutoScoutPassSummary({ fetchedSports: ["NHL"], fetchNotes: [], rec, totalScannedProps: 10 });
+    expect(msg.body).toContain("1 curve-priced leg(s) held back");
+    expect(msg.body).not.toContain("0 legs above");
+  });
+});

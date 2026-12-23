@@ -16,6 +16,7 @@ import { PRIZEPICKS_FLEX_PAYOUTS } from "@/lib/settlement";
  *  - Never double-fetches the same wave
  *  - Evaluates BOTH PrizePicks (5/6-Flex) and Underdog (5/6-Flex Insured, 53.82% bar)
  *    using slip-level +3% EV so strong anchors pair cleanly with strictly +EV filler legs
+ *  - Only uses legs the books priced at that line; curve-translated legs never trigger a PLAY
  *  - Automatically strips negative-correlation same-team pairs before recommending
  *  - Computes Quarter-Kelly stake capped at the user's hard max ($5 default)
  */
@@ -149,6 +150,19 @@ export interface AutoScoutRecommendation {
   stake: number;
   /** Stable fingerprint so Auto-Scout never pings the exact same slip twice. */
   fingerprint: string;
+  /** Legs above break-even only on the fitted curve, left out of the slip (see isPlayableLeg). */
+  heldBackCurveLegs: number;
+}
+
+/**
+ * Whether a leg may go into a PLAY alert: the books must have priced its line.
+ * A CURVE leg is our own translation from other lines, and in the 2026-12-22
+ * audit those won 45.5% of graded legs against 55.7% predicted (n = 143, 95%
+ * 37-54%), under the 54.25% break-even. The Scanner still lists them; they
+ * just can't trigger a recommendation.
+ */
+export function isPlayableLeg(edge: Pick<CrossSportPrizePicksEdge, "source">): boolean {
+  return edge.source !== "CURVE";
 }
 
 /**
@@ -166,10 +180,13 @@ export function evaluateAutoScoutSlip(input: {
   const venue: PickemVenue = input.venue ?? "prizepicks";
   const payoutTable = venue === "underdog" ? UNDERDOG_FLEX_PAYOUTS : PRIZEPICKS_FLEX_PAYOUTS;
   const minEv = input.minEv ?? AUTO_SCOUT_MIN_SLIP_EV;
+  const candidates = input.candidates.filter(isPlayableLeg);
+  const heldBackCurveLegs = input.candidates.length - candidates.length;
+  const heldBackNote = heldBackCurveLegs > 0 ? `; ${heldBackCurveLegs} curve-priced leg(s) held back` : "";
 
   // Try 6-Flex and 5-Flex and keep the higher-EV clean slip.
   const evaluateSize = (size: 5 | 6): { sel: BestFlexSlipSelection; notes: FlexCorrelationNote[] } => {
-    let pool = [...input.candidates];
+    let pool = [...candidates];
     let sel = selectBestFlexSlip(pool, size, { payoutTable });
     let notes = detectFlexCorrelationWarnings(sel.selected);
 
@@ -191,7 +208,7 @@ export function evaluateAutoScoutSlip(input: {
   };
 
   const five = evaluateSize(5);
-  const six = input.candidates.length >= 6 ? evaluateSize(6) : null;
+  const six = candidates.length >= 6 ? evaluateSize(6) : null;
 
   const pickBest = (): { sel: BestFlexSlipSelection; notes: FlexCorrelationNote[] } => {
     const sixClean =
@@ -229,11 +246,12 @@ export function evaluateAutoScoutSlip(input: {
     return {
       venue,
       action: "PASS",
-      reason: `Only ${sel.selected.length} qualifying leg(s) (need 5+ across 2+ teams)`,
+      reason: `Only ${sel.selected.length} qualifying leg(s) (need 5+ across 2+ teams)${heldBackNote}`,
       selection: sel,
       correlationNotes: notes,
       stake: 0,
       fingerprint,
+      heldBackCurveLegs,
     };
   }
 
@@ -241,11 +259,12 @@ export function evaluateAutoScoutSlip(input: {
     return {
       venue,
       action: "PASS",
-      reason: `Best ${sel.selected.length}-Flex EV is ${(ev * 100).toFixed(1)}% (below +${(minEv * 100).toFixed(0)}% minimum bar)`,
+      reason: `Best ${sel.selected.length}-Flex EV is ${(ev * 100).toFixed(1)}% (below +${(minEv * 100).toFixed(0)}% minimum bar)${heldBackNote}`,
       selection: sel,
       correlationNotes: notes,
       stake: 0,
       fingerprint,
+      heldBackCurveLegs,
     };
   }
 
@@ -258,6 +277,7 @@ export function evaluateAutoScoutSlip(input: {
       correlationNotes: notes,
       stake: 0,
       fingerprint,
+      heldBackCurveLegs,
     };
   }
 
@@ -278,6 +298,7 @@ export function evaluateAutoScoutSlip(input: {
       correlationNotes: notes,
       stake: 0,
       fingerprint,
+      heldBackCurveLegs,
     };
   }
 
@@ -289,6 +310,7 @@ export function evaluateAutoScoutSlip(input: {
     correlationNotes: notes,
     stake,
     fingerprint,
+    heldBackCurveLegs,
   };
 }
 
@@ -372,11 +394,15 @@ export function formatAutoScoutPassSummary(input: {
   const ppLine =
     topPp.length > 0
       ? `PrizePicks top: ${topPp.map(fmtLeg).join(", ")}`
-      : "PrizePicks: 0 legs above 54.25% break-even.";
+      : input.rec.heldBackCurveLegs > 0
+        ? "PrizePicks: no leg the books priced clears 54.25% break-even."
+        : "PrizePicks: 0 legs above 54.25% break-even.";
   const udLine =
     topUd.length > 0
       ? `Underdog top: ${topUd.map(fmtLeg).join(", ")}`
-      : "Underdog: 0 legs above 53.82% break-even.";
+      : (input.underdogRec?.heldBackCurveLegs ?? 0) > 0
+        ? "Underdog: no leg the books priced clears 53.82% break-even."
+        : "Underdog: 0 legs above 53.82% break-even.";
 
   return {
     title: `PropEdge Auto-Scout: PASS (${sportLabel})`,
