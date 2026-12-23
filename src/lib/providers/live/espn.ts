@@ -246,6 +246,12 @@ interface EspnTeamPlayers {
   statistics?: EspnStatGroup[];
 }
 interface EspnSummary {
+  header?: {
+    competitions?: {
+      status?: { type?: { completed?: boolean } };
+      competitors?: { team?: { displayName?: string } }[];
+    }[];
+  };
   boxscore?: { players?: EspnTeamPlayers[] };
 }
 
@@ -501,6 +507,34 @@ export function espnGradesProp(sport: string, propType: string, league?: string)
   if (path.sport === "basketball") return t in BASKETBALL_BOX_KEYS;
   if (path.sport === "hockey") return t in HOCKEY_BOX_KEYS;
   return t in STAT_MATCHERS;
+}
+
+/** One game's whole box score, for grading every prop in it from a single request. */
+export interface EventBox {
+  completed: boolean;
+  teams: string[];
+  groups: EspnStatGroup[];
+}
+
+export async function fetchEventBox(sport: string, eventId: string, league?: string): Promise<EventBox | null> {
+  const path = pathFor(sport, league);
+  if (!path) return null;
+  const data = await fetchJson<EspnSummary>(`https://site.api.espn.com/apis/site/v2/sports/${path.sport}/${path.league}/summary?event=${eventId}`, 15_000);
+  const game = data?.header?.competitions?.[0];
+  if (!game) return null;
+  return {
+    completed: game.status?.type?.completed === true,
+    teams: (game.competitors ?? []).map((c) => c.team?.displayName).filter((n): n is string => !!n),
+    groups: (data?.boxscore?.players ?? []).flatMap((t) => t.statistics ?? []),
+  };
+}
+
+/** One player's stat from an already-fetched basketball or hockey box score. */
+export function boxStatFor(sport: string, groups: EspnStatGroup[], playerName: string, propType: string, league?: string): BoxStat {
+  const kind = pathFor(sport, league)?.sport;
+  if (kind === "basketball") return basketballBoxStat(groups, playerName, propType);
+  if (kind === "hockey") return hockeyBoxStat(groups, playerName, propType);
+  return { kind: "unreadable", reason: `no whole-box reader for ${sport}` };
 }
 
 /** Read a single completed-game stat for a player from the box score. */
