@@ -13,8 +13,9 @@ import type {
  *
  * Unlike The Odds API (which charges 1 credit per game × market × region),
  * SportsGameOdds bills 1 object per event regardless of how many markets or
- * bookmakers are returned — including Pinnacle, Novig, ProphetX, FanDuel,
- * DraftKings, PrizePicks, Underdog, Sleeper, Chalkboard, and Betr.
+ * bookmakers are returned. On the free tier that was FanDuel, DraftKings,
+ * BetMGM, Caesars, ESPN BET and Bovada (NBA, NFL and NHL, 2026-12-22): no
+ * PrizePicks, Underdog or exchanges. Once a game starts its prices are in-play.
  *
  * Docs: https://sportsgameodds.com/docs/
  */
@@ -104,11 +105,13 @@ const STAT_ID_TO_PROP: Record<string, Record<string, string>> = {
     batting_runs: "Runs",
   },
   NHL: {
-    shotsOnGoal: "Shots on Goal",
-    points: "Points",
-    goals: "Goals",
+    // Checked against /v2/stats on 2026-12-22: "points" is a hockey team's score,
+    // so a player's "points" are goals; hockey points are "goals+assists".
+    shots_onGoal: "Shots on Goal",
+    points: "Goals",
+    "goals+assists": "Points",
     assists: "Assists",
-    saves: "Saves",
+    goalie_saves: "Saves",
   },
 };
 
