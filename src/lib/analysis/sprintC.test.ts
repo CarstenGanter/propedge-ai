@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { additiveDevig, worstCaseDevig } from "./marketConsensus";
+import { additiveDevig, buildConsensus, worstCaseDevig } from "./marketConsensus";
+import { bestPrizePicksSide } from "./venues";
 import { profileFor } from "./bookProfiles";
 import {
   PRIZEPICKS_SIX_FLEX_BAR,
@@ -289,5 +290,19 @@ describe("Sprint C — $0 Data Sources (SportsGameOdds v2 & PrizePicks Public Pa
     expect(board.promos[0].playerName).toBe("Jalen Brunson");
     expect(board.promos[0].line).toBe(19.5);
     expect(board.promos[0].originalLine).toBe(25.5);
+  });
+
+  it("models NHL Shots on Goal as a discrete count prop with non-zero whole-number push probability", () => {
+    const { model } = buildConsensus("Shots on Goal", [
+      { book: "fanduel", line: 1.5, over: -155, under: 120 },
+      { book: "draftkings", line: 1.5, over: -155, under: 120 },
+      { book: "betmgm", line: 1.5, over: -150, under: 115 },
+    ]);
+    expect(model).not.toBeNull();
+    const best = bestPrizePicksSide(model!, 2);
+    // Whole-number line 2 Shots on Goal must carry ~20-35% push mass, never 0%
+    expect(best.read.pPush).toBeGreaterThan(0.2);
+    expect(best.read.pPush).toBeLessThan(0.35);
+    expect(best.read.probAtVenue).toBeLessThan(0.6);
   });
 });

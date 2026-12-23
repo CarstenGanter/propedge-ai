@@ -319,11 +319,11 @@ export function formatAutoScoutAlert(input: {
     const dir =
       rec.venue === "underdog"
         ? leg.direction === "OVER"
-          ? "HIGHER"
-          : "LOWER"
+          ? "OVER (Higher)"
+          : "UNDER (Lower)"
         : leg.direction === "OVER"
-          ? "MORE"
-          : "LESS";
+          ? "OVER (More)"
+          : "UNDER (Less)";
     const prob = (leg.prob * 100).toFixed(1);
     const tag = leg.source === "EXACT_LINE" ? "exact" : "curve";
     lines.push(
@@ -365,13 +365,17 @@ export function formatAutoScoutPassSummary(input: {
   const sportLabel = input.fetchedSports.join(" + ") || "Slate";
   const topPp = input.rec.selection.candidates.slice(0, 2);
   const topUd = input.underdogRec?.selection.candidates.slice(0, 2) ?? [];
+  const fmtLeg = (e: CrossSportPrizePicksEdge) => {
+    const dir = e.direction === "OVER" ? "OVER" : "UNDER";
+    return `${e.playerName} ${dir} ${e.prizePicksLine} ${e.propType} (${(e.prob * 100).toFixed(1)}%)`;
+  };
   const ppLine =
     topPp.length > 0
-      ? `PrizePicks top: ${topPp.map((e) => `${e.playerName} ${e.propType} (${(e.prob * 100).toFixed(1)}%)`).join(", ")}`
+      ? `PrizePicks top: ${topPp.map(fmtLeg).join(", ")}`
       : "PrizePicks: 0 legs above 54.25% break-even.";
   const udLine =
     topUd.length > 0
-      ? `Underdog top: ${topUd.map((e) => `${e.playerName} ${e.propType} (${(e.prob * 100).toFixed(1)}%)`).join(", ")}`
+      ? `Underdog top: ${topUd.map(fmtLeg).join(", ")}`
       : "Underdog: 0 legs above 53.82% break-even.";
 
   return {

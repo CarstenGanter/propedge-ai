@@ -34,6 +34,21 @@ export const COUNT_PROPS = new Set([
   "Pts+Reb+Ast",
   "3-Pointers Made",
   "Steals+Blocks",
+  // NHL discrete count props (exact whole-number push math on e.g. 2 Shots on Goal)
+  "Shots on Goal",
+  "Goals",
+  "Saves",
+  "Blocked Shots",
+  // MLB & Soccer discrete count props
+  "Total Bases",
+  "Hits",
+  "Strikeouts",
+  "RBIs",
+  "Runs",
+  "Hits+Runs+RBIs",
+  "Shots",
+  "Shots on Target",
+  "Goals + Assists",
 ]);
 
 /**

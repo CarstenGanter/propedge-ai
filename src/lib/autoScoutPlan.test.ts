@@ -114,7 +114,7 @@ describe("Auto-Scout Stake Cap, Negative-Correlation Filter & Alert Formatting",
       totalScannedProps: 180,
     });
     expect(passMsg.title).toContain("PASS (NBA)");
-    expect(passMsg.body).toContain("Player 1");
+    expect(passMsg.body).toContain("Player 1 OVER 24.5 Points");
 
     const sharpFive: CrossSportPrizePicksEdge[] = [
       makeEdge({ propId: "1", playerName: "Jayson Tatum", team: "BOS", opponent: "NYK", playerTeamId: "BOS", prob: 0.58 }),
@@ -190,7 +190,7 @@ describe("Auto-Scout Stake Cap, Negative-Correlation Filter & Alert Formatting",
 
     const msg = formatAutoScoutAlert({ rec, appUrl: "http://localhost:3000/parlays" });
     expect(msg.title).toContain("Underdog 6-Flex");
-    expect(msg.body).toContain("HIGHER");
+    expect(msg.body).toContain("OVER (Higher) 24.5");
     expect(msg.body).toContain("Connor McDavid (NHL)");
     expect(msg.body).toContain("standard 1.0x");
   });
