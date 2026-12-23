@@ -1,7 +1,7 @@
 import "server-only";
 import { prisma } from "@/lib/db/client";
 import { fetchMoneylines } from "@/lib/providers/live/theOddsApiTeams";
-import { fetchPlayerProps, oddsApiSupportsSport, type FetchPropsResult } from "@/lib/providers/live/theOddsApi";
+import { fetchPlayerProps, oddsApiSupportsSport, type FetchPropsResult, type NormalizedProp } from "@/lib/providers/live/theOddsApi";
 import { fetchSportsGameOddsProps, sportsGameOddsSupportsSport } from "@/lib/providers/live/sportsGameOdds";
 import { hasKey } from "@/lib/providers/config";
 import { teamsMatch } from "@/lib/utils/teamName";
@@ -19,6 +19,7 @@ import { getSettings } from "@/lib/settings";
 import { withCreditKind } from "@/lib/creditLedger";
 import { marketsForEvent } from "@/lib/closingPlan";
 import type { Direction, Sport, TeamSide } from "@/types";
+import type { Pick, PlayerProp } from "@prisma/client";
 
 export interface CaptureSummary {
   ok: boolean;
@@ -165,43 +166,50 @@ export async function captureClosingLines(opts?: {
       pricedGames.push(...res.pricedEvents);
       if (res.status.error) fetchError = res.status.error;
       if (res.props.length === 0) continue;
-      for (const pick of marketPicks.filter((p) => p.playerProp.sport === sport)) {
-        const pp = pick.playerProp;
-        const sameGameAndMarket = res.props.filter(
-          (x) =>
-            x.propType === pp.propType &&
-            ((teamsMatch(x.homeTeam, pp.team) && teamsMatch(x.awayTeam, pp.opponent)) ||
-              (teamsMatch(x.homeTeam, pp.opponent) && teamsMatch(x.awayTeam, pp.team))),
-        );
-        const np = pickByName(sameGameAndMarket, pp.playerName, (x) => x.playerName);
-        if (!np) continue;
-        const line = playedLine(pp.line, pp.underdogLine);
-        if (np.consensus) {
-          // Never write an extrapolated curve guess as a real closing line:
-          // if the played line sits beyond every line the closing books posted
-          // (e.g. an Underdog alternate line 5+ yards past the books), moving
-          // off the curve measures model extrapolation, not market movement.
-          if (!pricedAt(np.consensus, line)) continue;
-          const entryConsensus = consensusOf(parseSnapshot(pp.marketDataJson));
-          const { entryProb, closingProb } = sideProbsAtLine(
-            entryConsensus && pricedAt(entryConsensus, line) ? entryConsensus : null,
-            np.consensus,
-            line,
-            pp.direction as Direction,
-          );
-          await prisma.pick.update({
-            where: { id: pick.id },
-            data: { closingProb, closingCapturedAt: new Date(), ...(entryProb != null ? { entryProb } : {}) },
-          });
-        } else {
-          const pOverClose = np.noVigProbOver;
-          const closingProb = pp.direction === "OVER" ? pOverClose : 1 - pOverClose;
-          await prisma.pick.update({ where: { id: pick.id }, data: { closingProb, closingCapturedAt: new Date() } });
-        }
-        propPicksUpdated++;
-      }
+      propPicksUpdated += await recordPickClosings(sportPicks, res.props);
     }
   }
 
   return { ok: true, teamPicksUpdated, propPicksUpdated, creditsRemaining, pricedGames, ...(fetchError ? { error: fetchError } : {}) };
+}
+
+/** Write each pick's closing probability from freshly fetched closing props; returns how many were written. */
+export async function recordPickClosings(picks: (Pick & { playerProp: PlayerProp })[], props: NormalizedProp[]): Promise<number> {
+  let updated = 0;
+  for (const pick of picks) {
+    const pp = pick.playerProp;
+    const sameGameAndMarket = props.filter(
+      (x) =>
+        x.propType === pp.propType &&
+        ((teamsMatch(x.homeTeam, pp.team) && teamsMatch(x.awayTeam, pp.opponent)) ||
+          (teamsMatch(x.homeTeam, pp.opponent) && teamsMatch(x.awayTeam, pp.team))),
+    );
+    const np = pickByName(sameGameAndMarket, pp.playerName, (x) => x.playerName);
+    if (!np) continue;
+    const line = playedLine(pp.line, pp.underdogLine);
+    if (np.consensus) {
+      // Never write an extrapolated curve guess as a real closing line:
+      // if the played line sits beyond every line the closing books posted
+      // (e.g. an Underdog alternate line 5+ yards past the books), moving
+      // off the curve measures model extrapolation, not market movement.
+      if (!pricedAt(np.consensus, line)) continue;
+      const entryConsensus = consensusOf(parseSnapshot(pp.marketDataJson));
+      const { entryProb, closingProb } = sideProbsAtLine(
+        entryConsensus && pricedAt(entryConsensus, line) ? entryConsensus : null,
+        np.consensus,
+        line,
+        pp.direction as Direction,
+      );
+      await prisma.pick.update({
+        where: { id: pick.id },
+        data: { closingProb, closingCapturedAt: new Date(), ...(entryProb != null ? { entryProb } : {}) },
+      });
+    } else {
+      const pOverClose = np.noVigProbOver;
+      const closingProb = pp.direction === "OVER" ? pOverClose : 1 - pOverClose;
+      await prisma.pick.update({ where: { id: pick.id }, data: { closingProb, closingCapturedAt: new Date() } });
+    }
+    updated++;
+  }
+  return updated;
 }

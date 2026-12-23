@@ -17,6 +17,7 @@ import { runNbaInjuryWatch } from "@/lib/nba/injuryWatch";
 import { runNewsFetches } from "@/lib/nfl/newsFetch";
 import { runAutoScout } from "@/lib/runAutoScout";
 import { runGradeSportProps } from "@/lib/gradeSportProps";
+import { runSportClosings } from "@/lib/sportClosings";
 import { runSteps } from "@/lib/schedulerSteps";
 import { backupIfDue } from "@/lib/db/backup";
 
@@ -24,6 +25,7 @@ import { backupIfDue } from "@/lib/db/backup";
 // Each step runs on its own, so a failure in one never skips the others.
 runSteps([
   ["capture", () => runAutoCapture("launchd")],
+  ["nba-nhl-closings", () => runSportClosings("launchd")],
   ["auto-scout", async () => (await runAutoScout("launchd")).line],
   ["settle", () => runAutoSettle("launchd")],
   ["grade-props", () => runGradeSportProps("launchd")],
