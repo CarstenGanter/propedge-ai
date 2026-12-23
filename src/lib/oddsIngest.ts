@@ -2,6 +2,7 @@ import "server-only";
 import { prisma } from "@/lib/db/client";
 import { fetchPlayerProps, type FetchPropsResult } from "@/lib/providers/live/theOddsApi";
 import { fetchSportsGameOddsProps, sportsGameOddsSupportsSport } from "@/lib/providers/live/sportsGameOdds";
+import { addExtraBooks } from "@/lib/providers/live/extraBooks";
 import { hasKey } from "@/lib/providers/config";
 import { getOddsCredits, recordOddsCredits } from "@/lib/providerCache";
 import { getSettings } from "@/lib/settings";
@@ -45,6 +46,24 @@ export interface IngestOptions {
   eventFilter?: (event: { commence_time: string; home_team: string; away_team: string }) => boolean;
   /** Override automatic provider routing ("auto" prefers The Odds API on NFL/NBA for PrizePicks+Underdog venue lines, falling back to SportsGameOdds when credits hit the floor). */
   provider?: "auto" | "oddsapi" | "sportsgameodds";
+}
+
+/**
+ * Add SportsGameOdds' sportsbooks to the games just bought (free; one object a
+ * game). NFL is left out: its consensus is frozen for the December shadow run.
+ * If the free feed fails, the paid result stands as it was.
+ */
+async function withExtraBooks(result: FetchPropsResult, sport: "NBA" | "NHL"): Promise<FetchPropsResult> {
+  const starts = result.props.map((p) => Date.parse(p.commenceTime)).filter(Number.isFinite);
+  if (starts.length === 0) return result;
+  const slack = 10 * 60_000; // the two feeds can disagree on a start by a few minutes
+  const extra = await fetchSportsGameOddsProps(process.env.SPORTSGAMEODDS_API_KEY!, sport, {
+    maxEvents: 50,
+    startsAfter: new Date(Math.min(...starts) - slack).toISOString(),
+    startsBefore: new Date(Math.max(...starts) + slack).toISOString(),
+  });
+  if (!extra.status.ok) console.warn(`[odds-ingest] ${sport}: no extra books — ${extra.status.error}`);
+  return addExtraBooks(result, extra.quotes).result;
 }
 
 /**
@@ -138,6 +157,8 @@ export async function ingestOddsPropsForSport(
       await recordOddsCredits(result.status.remaining, result.status.used);
       if (result.props.length === 0 && !trySgoFirst && hasSgo) {
         await trySgo();
+      } else if (hasSgo && (sport === "NBA" || sport === "NHL")) {
+        result = await withExtraBooks(result, sport);
       }
     }
   }
