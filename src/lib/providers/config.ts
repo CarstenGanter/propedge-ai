@@ -1,3 +1,5 @@
+import { DEFAULT_MAX_ALERTS_PER_DAY } from "@/lib/autoScoutPlan";
+
 /** Runtime detection of which data sources are configured/available. */
 
 export interface ProviderContext {
@@ -90,6 +92,7 @@ export function getProviderStatuses(): ProviderStatus[] {
           ? "Email alerts active"
           : "Optional: add SMTP_USER + SMTP_PASS (Gmail App Password) for email",
         `Max stake cap: $${process.env.ALERT_MAX_STAKE || "5"}`,
+        `Max PLAY alerts a day: ${process.env.ALERT_MAX_PER_DAY || DEFAULT_MAX_ALERTS_PER_DAY}`,
       ].join(" · "),
     },
   ];

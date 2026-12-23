@@ -18,7 +18,9 @@ import { getSettings } from "@/lib/settings";
 import { summarizeBankroll } from "@/lib/analytics";
 import { sendAlert, type AlertDeliveryReport } from "@/lib/alerts/notify";
 import {
+  alertBlockReason,
   decideSportWaveFetch,
+  DEFAULT_MAX_ALERTS_PER_DAY,
   evaluateAutoScoutSlip,
   formatAutoScoutAlert,
   formatAutoScoutPassSummary,
@@ -55,6 +57,11 @@ function configuredMaxStake(): number {
   return Number.isFinite(raw) && raw >= 1 ? Math.min(50, raw) : 5;
 }
 
+function configuredMaxAlertsPerDay(): number {
+  const raw = Number(process.env.ALERT_MAX_PER_DAY || DEFAULT_MAX_ALERTS_PER_DAY);
+  return Number.isInteger(raw) && raw >= 0 ? raw : DEFAULT_MAX_ALERTS_PER_DAY;
+}
+
 /**
  * Automated schedule-aware pick'em scout across NFL, NBA, and NHL:
  *  1. Checks free ESPN NFL, NBA & NHL schedules (0 credits).
@@ -64,8 +71,9 @@ function configuredMaxStake(): number {
  *  3. Evaluates BOTH PrizePicks (5/6-Flex) and Underdog (5/6-Flex Insured,
  *     53.82% bar) with slip-level +3% EV and correlation filtering, capped at
  *     ALERT_MAX_STAKE ($5 default).
- *  4. Sends a tap-ready PLAY alert to Pixel whenever either venue clears +3% EV,
- *     or one quiet low-priority PASS summary right after a wave fetch.
+ *  4. Sends a tap-ready PLAY alert to Pixel when either venue clears +3% EV, at
+ *     most ALERT_MAX_PER_DAY (2) a day and never one that mostly repeats a slip
+ *     already sent (alertBlockReason), or one quiet low-priority PASS summary right after a wave fetch.
  */
 export async function runAutoScout(
   source = "manual",
@@ -294,7 +302,10 @@ export async function runAutoScout(
       maxStake,
     });
 
-    const playableRecs = [ppRec, udRec].filter((r) => r.action === "PLAY");
+    // Best first: when both venues offer the same legs, only the better payout is sent.
+    const playableRecs = [ppRec, udRec]
+      .filter((r) => r.action === "PLAY")
+      .sort((a, b) => b.selection.economics!.ev - a.selection.economics!.ev);
 
     if (playableRecs.length === 0) {
       let passDelivery: AlertDeliveryReport | undefined;
@@ -348,14 +359,21 @@ export async function runAutoScout(
     let lastDelivery: AlertDeliveryReport | undefined;
     const sentLabels: string[] = [];
 
+    const maxPerDay = configuredMaxAlertsPerDay();
+    const blocked: string[] = [];
     for (const rec of playableRecs) {
-      if (alerted.includes(rec.fingerprint)) continue;
+      const block = alertBlockReason(rec.fingerprint, alerted, maxPerDay);
+      if (block) {
+        blocked.push(`${rec.reason}: ${block}`);
+        continue;
+      }
       const formatted = formatAutoScoutAlert({
         rec,
         shockNotes,
         appUrl: process.env.PROPEDGE_APP_URL?.trim() || "http://localhost:3000/parlays",
       });
       if (dryRun) {
+        alerted.push(rec.fingerprint);
         sentLabels.push(`DRY-RUN ${formatted.title}`);
         continue;
       }
@@ -390,12 +408,12 @@ export async function runAutoScout(
       recommendation: ppRec,
       underdogRecommendation: udRec,
       alertSent: sentAny,
-      alertSkippedReason: sentAny ? undefined : dryRun ? "dry-run" : "slip(s) already alerted today",
+      alertSkippedReason: sentAny ? undefined : dryRun ? "dry-run" : blocked.join(" | ") || "delivery failed",
       delivery: lastDelivery,
       line:
         sentLabels.length > 0
           ? `[auto-scout] ALERTED (${sentLabels.join(" | ")})`
-          : `[auto-scout] PLAY already alerted (PP: ${ppRec.reason} | UD: ${udRec.reason})`,
+          : `[auto-scout] PLAY not sent (${blocked.join(" | ") || "delivery failed"})`,
     };
   } finally {
     if (!dryRun) {

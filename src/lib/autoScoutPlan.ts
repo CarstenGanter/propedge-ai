@@ -321,6 +321,27 @@ export function evaluateAutoScoutSlip(input: {
   };
 }
 
+/** PLAY alerts a day unless ALERT_MAX_PER_DAY says otherwise. */
+export const DEFAULT_MAX_ALERTS_PER_DAY = 2;
+
+const legIds = (fingerprint: string) => fingerprint.split("|").slice(1).map((leg) => leg.split(":")[0]);
+
+/**
+ * Why a PLAY slip should not be sent given the slips already sent today, or
+ * null to send it (pure). Slips sharing most of their legs win and lose
+ * together, so a second one is a bigger stake on the first rather than a new
+ * bet: on 2026-12-21 two alerts shared five legs of six. A leg counts as sent
+ * whatever the venue, line or side, since it rides on the same player's stat.
+ */
+export function alertBlockReason(fingerprint: string, sentToday: readonly string[], maxPerDay = DEFAULT_MAX_ALERTS_PER_DAY): string | null {
+  const legs = legIds(fingerprint);
+  const sent = new Set(sentToday.flatMap(legIds));
+  const repeated = legs.filter((id) => sent.has(id)).length;
+  if (repeated * 2 > legs.length) return `${repeated} of ${legs.length} legs already alerted today`;
+  if (sentToday.length >= maxPerDay) return `daily limit of ${maxPerDay} alert(s) reached`;
+  return null;
+}
+
 /** Format a clean, tap-ready alert message for Pixel push (ntfy) and email. */
 export function formatAutoScoutAlert(input: {
   rec: AutoScoutRecommendation;

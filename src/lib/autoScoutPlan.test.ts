@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  alertBlockReason,
   computeCappedStake,
   decideSportWaveFetch,
   evaluateAutoScoutSlip,
@@ -251,5 +252,33 @@ describe("Auto-Scout only recommends legs the books actually priced", () => {
     const msg = formatAutoScoutPassSummary({ fetchedSports: ["NHL"], fetchNotes: [], rec, totalScannedProps: 10 });
     expect(msg.body).toContain("1 leg(s) without 3 books at the line held back");
     expect(msg.body).not.toContain("0 legs above");
+  });
+});
+
+describe("alertBlockReason — the daily cap and near-duplicate slips", () => {
+  const slip = (venue: string, ...ids: string[]) => `${venue}|${ids.map((id) => `${id}:UNDER:2`).join("|")}`;
+
+  it("blocks the repeat that went out on 2026-12-21: the same slip with one leg swapped", () => {
+    const first = slip("prizepicks", "a", "b", "c", "d", "e", "f");
+    expect(alertBlockReason(first, [])).toBeNull();
+    expect(alertBlockReason(slip("prizepicks", "b", "c", "d", "e", "f", "g"), [first])).toBe("5 of 6 legs already alerted today");
+  });
+
+  it("counts a leg as sent on the other venue, and at another line or side", () => {
+    const sent = [slip("prizepicks", "a", "b", "c", "d", "e")];
+    expect(alertBlockReason(slip("underdog", "a", "b", "c", "x", "y"), sent)).toMatch(/3 of 5 legs/);
+    expect(alertBlockReason("underdog|a:OVER:2.5|b:OVER:2.5|c:OVER:2.5|x:OVER:1|y:OVER:1", sent)).toMatch(/3 of 5 legs/);
+  });
+
+  it("counts legs across every slip sent, but allows up to half to repeat", () => {
+    const sent = [slip("prizepicks", "a", "b", "c", "d", "e"), slip("prizepicks", "f", "g", "h", "i", "j")];
+    expect(alertBlockReason(slip("prizepicks", "a", "b", "f", "g", "x", "y"), sent, 9)).toMatch(/4 of 6 legs/);
+    expect(alertBlockReason(slip("prizepicks", "a", "b", "f", "x", "y", "z"), sent, 9)).toBeNull();
+  });
+
+  it("stops at the daily limit, and at 0 sends none", () => {
+    const sent = [slip("prizepicks", "a", "b", "c", "d", "e"), slip("prizepicks", "f", "g", "h", "i", "j")];
+    expect(alertBlockReason(slip("prizepicks", "v", "w", "x", "y", "z"), sent)).toBe("daily limit of 2 alert(s) reached");
+    expect(alertBlockReason(slip("prizepicks", "v", "w", "x", "y", "z"), [], 0)).toMatch(/daily limit of 0/);
   });
 });
