@@ -14,6 +14,13 @@ export interface PromoSlipOption {
   best: boolean;
 }
 
+/**
+ * How often More has hit at a line cut by about 25%, across 2,532 graded
+ * reliable-consensus props of ours (nearly all NBA; read 2026-12-22): 68.8%,
+ * where our curve said 70.5%. PrizePicks' own Taco examples are cuts of that size.
+ */
+export const TACO_TYPICAL_WIN_PROB = 0.69;
+
 /** Exact Poisson-binomial DP: dp[k] = probability of exactly k hits out of `probs`. */
 function hitDistribution(probs: number[]): number[] {
   let dp = [1];
@@ -62,9 +69,8 @@ function evalStructure(
 }
 
 /**
- * Compare all standard slip structures for a discounted promo square
- * (Taco Tuesday ~75–82%, Free Square ~99%, Underdog Gimme ~99%) paired with
- * sharp companion legs. Identifies the exact highest-EV structure automatically.
+ * Compare all standard slip structures for a discounted promo square (a Taco,
+ * or a free square) paired with companion legs, and mark the highest-EV one.
  */
 export function compareTacoPairings(input: {
   promoWinProb: number;
@@ -122,7 +128,7 @@ export function compareTacoPairings(input: {
 export interface ProtectedPlayResult {
   id: string;
   label: string;
-  subtitle: string;
+  payoutSummary: string;
   legs: number;
   evRaw: number;
   evProtected: number;
@@ -130,112 +136,78 @@ export interface ProtectedPlayResult {
   pRefundTriggered: number;
   expectedBonusCredit: number;
   pFullHit: number;
+  /** The per-leg hit rate at which the protected slip breaks even. */
+  breakEvenLeg: number;
   best: boolean;
 }
 
 /**
- * Exact EV of a Flex Friday / Protected Play promo:
- * If the slip finishes with payout < stake, the net loss (stake - payout) is
- * refunded as Bonus Lineup credit, valued at `bonusConversionRate` (typically
- * 0.55–0.65 cash value when converted through +EV 5/6-Flex plays).
+ * What $1 of Bonus Lineup is worth when played on a 3-Pick Power (6x): the
+ * entry amount is taken back out of a win, so $1 returns $5 or nothing
+ * (prizepicks.com/promos/bonus-lineups, read 2026-12-22). At 50% legs, 62.5c.
  */
-export function evaluateProtectedPlay(input: {
-  id: string;
-  label: string;
-  subtitle: string;
-  legProbs: number[];
-  payouts: Record<number, number>;
-  stake: number;
-  bonusConversionRate: number;
-}): Omit<ProtectedPlayResult, "best"> {
-  const dp = hitDistribution(input.legProbs);
-  const conv = Math.max(0, Math.min(1, input.bonusConversionRate));
-  const stake = Math.max(0, input.stake);
-
-  let rawReturn = 0;
-  let protectedReturn = 0;
-  let pRefundTriggered = 0;
-  let expectedBonusRatio = 0;
-
-  for (let k = 0; k < dp.length; k++) {
-    const mult = input.payouts[k] ?? 0;
-    rawReturn += dp[k] * mult;
-    if (mult < 1) {
-      const refundedRatio = 1 - mult;
-      pRefundTriggered += dp[k];
-      expectedBonusRatio += dp[k] * refundedRatio;
-      protectedReturn += dp[k] * (mult + refundedRatio * conv);
-    } else {
-      protectedReturn += dp[k] * mult;
-    }
-  }
-
-  const evRaw = rawReturn - 1;
-  const evProtected = protectedReturn - 1;
-  return {
-    id: input.id,
-    label: input.label,
-    subtitle: input.subtitle,
-    legs: input.legProbs.length,
-    evRaw,
-    evProtected,
-    dollarEvProtected: evProtected * stake,
-    pRefundTriggered,
-    expectedBonusCredit: expectedBonusRatio * stake,
-    pFullHit: dp[input.legProbs.length],
-  };
+export function bonusLineupValue(legProb: number): number {
+  return 5 * legProb ** 3;
 }
 
 /**
- * Compare conservative vs high-variance Protected Play constructions on Flex Friday.
- * Because losses refund as bonus credit, higher upside multipliers (6-Flex or
- * selective +EV Demons) capture far more expected cash value than safe slips.
+ * EV of one Protected Play (Flex Friday). A slip that pays back less than its
+ * entry returns the difference as a Bonus Lineup, so a 0.4x finish returns
+ * 0.6x of the entry (prizepicks.com/promos/protected-plays, read 2026-12-22).
  */
-export function compareProtectedPlayStrategies(input: {
-  sharpLegProb: number;
-  stake: number;
-  bonusConversionRate: number;
-}): ProtectedPlayResult[] {
-  const p = Math.max(0.45, Math.min(0.7, input.sharpLegProb));
-  const raw: Omit<ProtectedPlayResult, "best">[] = [
-    evaluateProtectedPlay({
-      id: "5-flex-std",
-      label: "Standard 5-Flex",
-      subtitle: `5 sharp legs @ ${(p * 100).toFixed(1)}% · 10× / 2× / 0.4×`,
-      legProbs: Array(5).fill(p),
-      payouts: PRIZEPICKS_FLEX_PAYOUTS[5],
-      stake: input.stake,
-      bonusConversionRate: input.bonusConversionRate,
-    }),
-    evaluateProtectedPlay({
-      id: "6-flex-std",
-      label: "Standard 6-Flex",
-      subtitle: `6 sharp legs @ ${(p * 100).toFixed(1)}% · 25× / 2× / 0.4×`,
-      legProbs: Array(6).fill(p),
-      payouts: PRIZEPICKS_FLEX_PAYOUTS[6],
-      stake: input.stake,
-      bonusConversionRate: input.bonusConversionRate,
-    }),
-    evaluateProtectedPlay({
-      id: "6-flex-1demon",
-      label: "6-Flex + 1 Selective Demon",
-      subtitle: `5 sharp @ ${(p * 100).toFixed(1)}% + 1 Demon @ 40% · ~35× / 2.5× / 0.4×`,
-      legProbs: [p, p, p, p, p, 0.4],
-      payouts: { 6: 35, 5: 2.5, 4: 0.4 },
-      stake: input.stake,
-      bonusConversionRate: input.bonusConversionRate,
-    }),
-    evaluateProtectedPlay({
-      id: "6-power-upside",
-      label: "6-Pick Power (Max Variance)",
-      subtitle: `6 sharp legs @ ${(p * 100).toFixed(1)}% · 37.5× all-or-nothing`,
-      legProbs: Array(6).fill(p),
-      payouts: { 6: 37.5 },
-      stake: input.stake,
-      bonusConversionRate: input.bonusConversionRate,
-    }),
-  ];
+export function evaluateProtectedPlay(input: {
+  legProbs: number[];
+  payouts: Record<number, number>;
+  /** Cash value of $1 of Bonus Lineup, 0..1. */
+  bonusValue: number;
+}): { evRaw: number; evProtected: number; pRefundTriggered: number; bonusPerDollar: number; pFullHit: number } {
+  const dp = hitDistribution(input.legProbs);
+  let evRaw = -1;
+  let pRefundTriggered = 0;
+  let bonusPerDollar = 0;
+  for (let k = 0; k < dp.length; k++) {
+    const mult = input.payouts[k] ?? 0;
+    evRaw += dp[k] * mult;
+    if (mult < 1) {
+      pRefundTriggered += dp[k];
+      bonusPerDollar += dp[k] * (1 - mult);
+    }
+  }
+  return { evRaw, evProtected: evRaw + bonusPerDollar * input.bonusValue, pRefundTriggered, bonusPerDollar, pFullHit: dp[input.legProbs.length] };
+}
 
+/**
+ * Compare the slips Flex Friday's Protected Play can be used on. The promo is
+ * Flex Plays only (prizepicks.com/promos/flex-friday), so no Power Play here.
+ * The bonus is valued with the same leg quality as the slip itself.
+ */
+export function compareProtectedPlayStrategies(input: { legProb: number; stake: number }): ProtectedPlayResult[] {
+  const at = (legs: number, p: number) =>
+    evaluateProtectedPlay({ legProbs: Array(legs).fill(p), payouts: PRIZEPICKS_FLEX_PAYOUTS[legs], bonusValue: bonusLineupValue(p) });
+  const raw = [3, 4, 5, 6].map((legs) => {
+    const r = at(legs, input.legProb);
+    let lo = 0.3;
+    let hi = 0.7;
+    for (let i = 0; i < 40; i++) {
+      const mid = (lo + hi) / 2;
+      if (at(legs, mid).evProtected < 0) lo = mid;
+      else hi = mid;
+    }
+    const tiers = Object.entries(PRIZEPICKS_FLEX_PAYOUTS[legs]).sort(([a], [b]) => Number(b) - Number(a));
+    return {
+      id: `${legs}-flex`,
+      label: `${legs}-Pick Flex`,
+      payoutSummary: tiers.map(([, m]) => `${m}×`).join(" / "),
+      legs,
+      evRaw: r.evRaw,
+      evProtected: r.evProtected,
+      dollarEvProtected: r.evProtected * input.stake,
+      pRefundTriggered: r.pRefundTriggered,
+      expectedBonusCredit: r.bonusPerDollar * input.stake,
+      pFullHit: r.pFullHit,
+      breakEvenLeg: hi,
+    };
+  });
   const maxEv = Math.max(...raw.map((r) => r.evProtected));
-  return raw.map((r) => ({ ...r, best: Math.abs(r.evProtected - maxEv) < 1e-9 }));
+  return raw.map((r) => ({ ...r, best: r.evProtected === maxEv }));
 }

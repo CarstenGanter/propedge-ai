@@ -14,11 +14,7 @@ import {
   prizePicksFlexSlipEV,
   type CrossSportPrizePicksEdge,
 } from "@/lib/prizePicksFlexBuilder";
-import {
-  compareProtectedPlayStrategies,
-  compareTacoPairings,
-  evaluateProtectedPlay,
-} from "./promoMath";
+import { compareTacoPairings } from "./promoMath";
 import { parseSportsGameOddsEvents, type SgoEvent } from "@/lib/providers/live/sportsGameOdds";
 import {
   parsePrizePicksProjections,
@@ -146,38 +142,6 @@ describe("Sprint C — Promo Math (Taco Tuesday / Free Square & Flex Friday)", (
     expect(best).toBeDefined();
     expect(best.ev).toBeGreaterThan(0.25);
     expect(best.dollarEv).toBeGreaterThan(5);
-  });
-
-  it("proves high-variance Power protected plays dominate conservative Flex plays on Flex Friday", () => {
-    const power6 = evaluateProtectedPlay({
-      id: "6-power",
-      label: "6-Pick Power",
-      subtitle: "37.5x",
-      legProbs: Array(6).fill(0.54),
-      payouts: { 6: 37.5 },
-      stake: 20,
-      bonusConversionRate: 0.6,
-    });
-    const flex5 = evaluateProtectedPlay({
-      id: "5-flex",
-      label: "5-Pick Flex",
-      subtitle: "10x/2x/0.4x",
-      legProbs: Array(5).fill(0.54),
-      payouts: PRIZEPICKS_FLEX_PAYOUTS[5],
-      stake: 20,
-      bonusConversionRate: 0.6,
-    });
-    expect(power6.evProtected).toBeGreaterThan(flex5.evProtected);
-    expect(power6.dollarEvProtected).toBeGreaterThan(0);
-
-    const comparison = compareProtectedPlayStrategies({
-      sharpLegProb: 0.545,
-      stake: 20,
-      bonusConversionRate: 0.6,
-    });
-    expect(comparison.length).toBe(4);
-    const best = comparison.find((r) => r.best)!;
-    expect(best.label).toContain("Power");
   });
 });
 

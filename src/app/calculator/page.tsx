@@ -7,19 +7,22 @@ import { getBankrollRecords } from "@/lib/queries";
 import { canonicalLedger } from "@/lib/ledger";
 import { summarizeBankroll } from "@/lib/analytics";
 import { getTodayCrossSportFlexPool } from "@/lib/prizePicksToday";
+import { getTacoProps } from "@/lib/tacoProps";
+import { isPlayableLeg } from "@/lib/autoScoutPlan";
 
 export const dynamic = "force-dynamic";
 
 export default async function CalculatorPage() {
-  const [settings, bankroll, flexPool] = await Promise.all([
+  const [settings, bankroll, flexPool, tacoProps] = await Promise.all([
     getSettings(),
     getBankrollRecords(),
     getTodayCrossSportFlexPool().catch(() => null),
+    getTacoProps().catch(() => []),
   ]);
   const summary = summarizeBankroll(canonicalLedger(bankroll, "All").entries, settings.bankrollStartingAmount);
   const currentBankroll = summary.currentBankroll > 0 ? summary.currentBankroll : settings.bankrollStartingAmount;
   const todaySharpProbs =
-    flexPool?.selection.candidates.slice(0, 5).map((e) => ({
+    flexPool?.selection.candidates.filter(isPlayableLeg).slice(0, 5).map((e) => ({
       label: `${e.playerName} ${e.propType}`,
       prob: e.prob,
     })) ?? [];
@@ -43,7 +46,7 @@ export default async function CalculatorPage() {
         </TabsContent>
 
         <TabsContent value="promos" className="mt-4">
-          <PromoOptimizerCard todaySharpProbs={todaySharpProbs} />
+          <PromoOptimizerCard todaySharpProbs={todaySharpProbs} tacoProps={tacoProps} />
         </TabsContent>
       </Tabs>
     </div>
